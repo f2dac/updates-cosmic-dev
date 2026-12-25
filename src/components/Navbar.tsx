@@ -1,0 +1,248 @@
+import { useEffect, useRef, useState } from "react";
+import { Moon, Sun, Compass, BookOpen, Rocket, Menu, X, ChevronDown } from "lucide-react";
+import type { CameraMode } from "../engine/cosmicEngine.ts";
+import { PROFILE, type SectorId } from "../data/profile.ts";
+import { LANGUAGES, TRANSLATIONS, type LangCode } from "../data/i18n.ts";
+import { FlagIcon } from "./FlagIcon.tsx";
+
+interface NavbarProps {
+  mode: CameraMode;
+  theme: "dark" | "light";
+  lang: LangCode;
+  onLangChange: (lang: LangCode) => void;
+  onModeChange: (mode: CameraMode) => void;
+  onToggleTheme: () => void;
+  onJumpToSection: (target: SectorId | "dossier" | "contact") => void;
+}
+
+export function Navbar({
+  mode,
+  theme,
+  lang,
+  onLangChange,
+  onModeChange,
+  onToggleTheme,
+  onJumpToSection,
+}: NavbarProps) {
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [langOpen, setLangOpen] = useState(false);
+  const langWrapRef = useRef<HTMLDivElement>(null);
+
+  const t = TRANSLATIONS[lang];
+  const currentLangMeta = LANGUAGES.find((l) => l.code === lang) ?? LANGUAGES[1];
+
+  useEffect(() => {
+    if (!langOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (langWrapRef.current && !langWrapRef.current.contains(e.target as Node)) {
+        setLangOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLangOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [langOpen]);
+
+  const modeItems: Array<{
+    id: CameraMode;
+    label: string;
+    shortLabel: string;
+    icon: typeof BookOpen;
+  }> = [
+    { id: "story", label: t.nav.story, shortLabel: t.nav.story, icon: BookOpen },
+    { id: "orbit", label: t.nav.orbitFull, shortLabel: t.nav.orbitShort, icon: Compass },
+    { id: "pilot", label: t.nav.pilot, shortLabel: t.nav.pilot, icon: Rocket },
+  ];
+
+  const navLinks: Array<{ id: SectorId | "dossier" | "contact"; label: string }> = [
+    { id: "projects", label: t.nav.projects },
+    { id: "security", label: t.nav.aiSecurity },
+    { id: "dossier", label: t.nav.dossier },
+    { id: "contact", label: t.nav.contact },
+  ];
+
+  return (
+    <header className="fixed top-2.5 sm:top-4 left-0 right-0 z-40 px-2 sm:px-6 pointer-events-none">
+      <div className="max-w-6xl mx-auto flex items-center justify-between gap-1 sm:gap-2">
+        {/* Brand — icon-only pill on mobile so zero overflow */}
+        <button
+          type="button"
+          aria-label="thecosmic.dev home"
+          onClick={() => {
+            setMobileOpen(false);
+            setLangOpen(false);
+            onModeChange("story");
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          className="pointer-events-auto glass-panel w-8 h-8 sm:w-auto sm:h-auto sm:px-3.5 sm:py-2 rounded-full flex items-center justify-center sm:gap-2 hover:border-cyan-500/60 transition-colors cursor-pointer shrink-0"
+        >
+          <span className="w-2.5 h-2.5 sm:w-2 sm:h-2 rounded-full bg-cyan-400 shadow-[0_0_10px_#22d3ee]" />
+          <span className="font-mono text-xs font-semibold tracking-wider hidden md:inline">
+            {PROFILE.brand}
+            <span className="text-cyan-500 dark:text-cyan-400">_</span>
+          </span>
+        </button>
+
+        {/* Center 3-way camera mode switcher */}
+        <nav
+          aria-label="3D Experience Mode"
+          className="pointer-events-auto glass-panel p-0.5 sm:p-1 rounded-full flex items-center gap-0.5 sm:gap-1 min-w-0"
+        >
+          {modeItems.map((item) => {
+            const Icon = item.icon;
+            const active = mode === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onModeChange(item.id)}
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full text-[10px] sm:text-xs font-medium transition-all cursor-pointer min-h-[28px] sm:min-h-[32px] whitespace-nowrap ${
+                  active
+                    ? "bg-cyan-500 dark:bg-cyan-400 text-white dark:text-slate-950 shadow-[0_0_18px_rgba(34,211,238,0.4)]"
+                    : "text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10"
+                }`}
+              >
+                <Icon className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <span className="hidden sm:inline">{item.label}</span>
+                <span className="sm:hidden">{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Right controls: desktop nav, language flag toggle, theme toggle, mobile menu */}
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0 relative">
+          <div className="hidden xl:flex glass-panel p-1 rounded-full items-center gap-0.5 text-xs">
+            {navLinks.map((lnk) => (
+              <button
+                key={lnk.id}
+                type="button"
+                onClick={() => onJumpToSection(lnk.id)}
+                className="px-2.5 py-1.5 rounded-full text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {lnk.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Language Toggle Button with Nation Flag */}
+          <div ref={langWrapRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                setLangOpen((o) => !o);
+              }}
+              aria-label="Select language"
+              aria-expanded={langOpen}
+              className="glass-panel h-8 sm:h-9 px-2 sm:px-2.5 rounded-full flex items-center gap-1 sm:gap-1.5 hover:border-cyan-500/60 transition-colors cursor-pointer shrink-0"
+            >
+              <FlagIcon code={lang} className="w-[16px] h-[11px] sm:w-[18px] sm:h-[12px]" />
+              <span className="font-mono text-[10px] sm:text-[11px] font-semibold">
+                {currentLangMeta.shortLabel}
+              </span>
+              <ChevronDown
+                className={`w-3 h-3 opacity-70 transition-transform hidden sm:block ${
+                  langOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+
+            {langOpen && (
+              <div
+                role="menu"
+                aria-label="Language options"
+                className="absolute top-10 sm:top-11 right-0 w-56 sm:w-64 glass-panel-strong rounded-2xl p-2 shadow-2xl grid grid-cols-2 gap-1 z-50"
+              >
+                {LANGUAGES.map((item) => {
+                  const active = item.code === lang;
+                  return (
+                    <button
+                      key={item.code}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onLangChange(item.code);
+                        setLangOpen(false);
+                      }}
+                      className={`flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer ${
+                        active
+                          ? "bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 border border-cyan-500/40 font-semibold"
+                          : "hover:bg-slate-900/10 dark:hover:bg-white/10"
+                      }`}
+                    >
+                      <FlagIcon code={item.code} />
+                      <div className="min-w-0 leading-tight">
+                        <div className="font-mono text-[11px] font-semibold">
+                          {item.shortLabel}
+                        </div>
+                        <div className="text-[10px] opacity-70 truncate">
+                          {item.nativeName}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            className="glass-panel w-8 h-8 sm:w-9 sm:h-9 rounded-full hover:border-cyan-500/60 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+          >
+            {theme === "dark" ? (
+              <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
+            ) : (
+              <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-800" />
+            )}
+          </button>
+
+          {/* Mobile/Tablet Quick Menu */}
+          <button
+            type="button"
+            onClick={() => {
+              setLangOpen(false);
+              setMobileOpen((o) => !o);
+            }}
+            aria-label="Open navigation menu"
+            aria-expanded={mobileOpen}
+            className="xl:hidden glass-panel w-8 h-8 sm:w-9 sm:h-9 rounded-full hover:border-cyan-500/60 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+          >
+            {mobileOpen ? (
+              <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            ) : (
+              <Menu className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            )}
+          </button>
+
+          {mobileOpen && (
+            <div className="xl:hidden absolute top-10 sm:top-11 right-0 w-44 glass-panel-strong rounded-2xl p-1.5 shadow-2xl space-y-0.5 z-50">
+              {navLinks.map((lnk) => (
+                <button
+                  key={lnk.id}
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onJumpToSection(lnk.id);
+                  }}
+                  className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-900/10 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  {lnk.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}

@@ -1,0 +1,17 @@
+# dependencies
+/node_modules
+
+# build output
+/dist
+
+# env files
+.env
+.env.*
+!.env.example
+
+# logs & ts cache
+*.log
+*.tsbuildinfo
+
+# private source pdf
+Profile_Pirapat.pdf

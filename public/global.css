@@ -1,0 +1,138 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Gloock", Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: "Instrument Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-obsidian: #05060c;
+  --color-cosmic-cyan: #22d3ee;
+  --color-cosmic-violet: #a78bfa;
+  --color-cosmic-magenta: #e879f9;
+  --color-cosmic-gold: #f59e0b;
+  --color-cosmic-aurora: #f15a29;
+  --color-cosmic-emerald: #10b981;
+
+  --animate-float-slow: floatSlow 6s ease-in-out infinite;
+  --animate-pulse-slow: pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+
+  @keyframes floatSlow {
+    0%, 100% {
+      transform: translateY(0px);
+    }
+    50% {
+      transform: translateY(-8px);
+    }
+  }
+}
+
+:root {
+  --bg-page: #05060c;
+  --fg-primary: #f8fafc;
+  --fg-secondary: #cbd5e1;
+  --fg-muted: #94a3b8;
+  --glass-bg: rgba(10, 12, 22, 0.72);
+  --glass-strong: rgba(10, 12, 22, 0.90);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --surface-subtle: rgba(255, 255, 255, 0.055);
+  --surface-border: rgba(255, 255, 255, 0.12);
+  --accent-primary: #22d3ee;
+  --accent-aurora: #f15a29;
+}
+
+html.light {
+  --bg-page: #eef2f9;
+  --fg-primary: #0f172a;
+  --fg-secondary: #334155;
+  --fg-muted: #475569;
+  --glass-bg: rgba(255, 255, 255, 0.82);
+  --glass-strong: rgba(255, 255, 255, 0.94);
+  --glass-border: rgba(15, 23, 42, 0.14);
+  --surface-subtle: rgba(15, 23, 42, 0.045);
+  --surface-border: rgba(15, 23, 42, 0.12);
+  --accent-primary: #0284c7;
+  --accent-aurora: #e04d1f;
+}
+
+html,
+body {
+  background-color: var(--bg-page);
+  color: var(--fg-primary);
+  min-height: 100%;
+  scroll-behavior: auto;
+  overflow-x: clip;
+}
+
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+
+.lenis.lenis-stopped {
+  overflow: hidden;
+}
+
+.glass-panel {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.glass-panel-strong {
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+}
+
+.surface-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--surface-border);
+}
+
+.canvas-interactive {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.safe-bottom {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.cosmic-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.cosmic-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cosmic-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+.cosmic-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(34, 211, 238, 0.65);
+}
+
+.hero-portrait-mask {
+  mask-image: linear-gradient(to bottom, black 78%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, black 78%, transparent 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow,
+  .animate-pulse-slow {
+    animation: none !important;
+  }
+}
