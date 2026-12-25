@@ -1,11 +1,12 @@
 import * as THREE from "three";
-import { COSMIC_BODIES, type CosmicBody, type SectorId } from "../data/profile.ts";
+import { COSMIC_BODIES, AISEC_CERTIFICATES, type CosmicBody, type SectorId } from "../data/profile.ts";
 import { createGlowSpriteTexture } from "./proceduralTextures.ts";
 import {
   createAtmosphereShaderMaterial,
   createCloudLayerShaderMaterial,
   createPlanetShaderMaterial,
   createPortalRingShaderMaterial,
+  createSpacetimeGridShaderMaterial,
   createStarfieldShaderMaterial,
   createSunShaderMaterial,
 } from "./shaders.ts";
@@ -28,7 +29,7 @@ export interface SolarSystemHandle {
   hitMeshes: THREE.Object3D[];
   applyTheme: (theme: "dark" | "light") => void;
   setPixelRatio: (dpr: number) => void;
-  update: (time: number, dt: number, orbitFrozen: boolean) => void;
+  update: (time: number, dt: number, orbitFrozen: boolean, shipPos?: THREE.Vector3) => void;
   dispose: () => void;
 }
 
@@ -183,11 +184,16 @@ export function createSolarSystem(
   }
   root.add(orbitGroup);
 
-  const lightGrid = new THREE.GridHelper(180, 36, 0x94a3b8, 0xcbd5e1);
-  lightGrid.position.y = -14;
-  (lightGrid.material as THREE.Material).transparent = true;
-  (lightGrid.material as THREE.Material).opacity = 0.05;
-  root.add(lightGrid);
+  // Simulated Space-Time Gravitational Well Grid (replaces flat GridHelper)
+  const gridSegs = qualityTier === "low" ? 56 : qualityTier === "medium" ? 76 : 96;
+  const gridGeo = new THREE.PlaneGeometry(180, 180, gridSegs, gridSegs);
+  gridGeo.rotateX(-Math.PI / 2);
+  const spacetimeMat = createSpacetimeGridShaderMaterial();
+  const spacetimeGrid = new THREE.Mesh(gridGeo, spacetimeMat);
+  spacetimeGrid.position.y = -11;
+  root.add(spacetimeGrid);
+  disposables.push(gridGeo, spacetimeMat);
+  shaderMaterials.push(spacetimeMat);
 
   // Central portal rings with animated GLSL plasma shader
   const portalGroup = new THREE.Group();
@@ -445,30 +451,65 @@ export function createSolarSystem(
       const shield = new THREE.Mesh(shieldGeo, shieldMat);
       pivot.add(shield);
 
-      const satGeo = new THREE.OctahedronGeometry(0.28, 0);
-      const satMat = new THREE.MeshStandardMaterial({
-        color: 0x6ee7b7,
-        emissive: 0x10b981,
-        emissiveIntensity: 1.15,
-        metalness: 0.5,
-        roughness: 0.2,
+      // 6 glowing 3D holographic AISEC University certificate plaques orbiting Neptune
+      const plaques: THREE.Mesh[] = [];
+      const plaqueGeo = new THREE.BoxGeometry(1.45, 0.98, 0.045);
+      disposables.push(plaqueGeo);
+
+      AISEC_CERTIFICATES.forEach((cert) => {
+        const cCanvas = document.createElement("canvas");
+        cCanvas.width = 256;
+        cCanvas.height = 172;
+        const ctx = cCanvas.getContext("2d")!;
+        ctx.fillStyle = "#062c22";
+        ctx.fillRect(0, 0, 256, 172);
+        ctx.strokeStyle = "#10b981";
+        ctx.lineWidth = 6;
+        ctx.strokeRect(8, 8, 240, 156);
+        ctx.fillStyle = "#6ee7b7";
+        ctx.font = "bold 16px monospace";
+        ctx.fillText("AISEC UNIVERSITY", 24, 40);
+        ctx.fillStyle = "#fde68a";
+        ctx.font = "bold 13px sans-serif";
+        ctx.fillText(cert.badgeLabel + " · " + cert.trainingHours + " HRS", 24, 68);
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "bold 17px sans-serif";
+        const words = cert.title.split(" ");
+        let line = "";
+        let y = 104;
+        for (const w of words) {
+          if ((line + w).length > 18) {
+            ctx.fillText(line.trim(), 24, y);
+            line = w + " ";
+            y += 22;
+          } else {
+            line += w + " ";
+          }
+        }
+        if (line.trim()) ctx.fillText(line.trim(), 24, y);
+
+        const plaqueTex = new THREE.CanvasTexture(cCanvas);
+        plaqueTex.colorSpace = THREE.SRGBColorSpace;
+        const plaqueMat = new THREE.MeshBasicMaterial({
+          map: plaqueTex,
+          transparent: true,
+          opacity: 0.94,
+        });
+        const pm = new THREE.Mesh(plaqueGeo, plaqueMat);
+        pivot.add(pm);
+        plaques.push(pm);
+        disposables.push(plaqueTex, plaqueMat);
       });
-      const sats: THREE.Mesh[] = [];
-      for (let i = 0; i < 6; i++) {
-        const sat = new THREE.Mesh(satGeo, satMat);
-        pivot.add(sat);
-        sats.push(sat);
-      }
-      disposables.push(shieldGeo, shieldMat, satGeo, satMat);
+      disposables.push(shieldGeo, shieldMat);
 
       updateDiorama = (time) => {
         shield.rotation.y = time * 0.25;
         shield.rotation.x = Math.sin(time * 0.4) * 0.15;
-        sats.forEach((sat, idx) => {
-          const a = time * 0.72 + (idx / 6) * Math.PI * 2;
-          const r = config.size + 1.55;
-          sat.position.set(Math.cos(a) * r, Math.sin(a * 1.5 + idx) * 0.9, Math.sin(a) * r);
-          sat.rotation.y = time * 1.8;
+        plaques.forEach((pm, idx) => {
+          const a = time * 0.42 + (idx / plaques.length) * Math.PI * 2;
+          const r = config.size + 2.05;
+          pm.position.set(Math.cos(a) * r, Math.sin(a * 1.3 + idx) * 0.72, Math.sin(a) * r);
+          pm.lookAt(pivot.position.x + Math.cos(a) * (r + 5), pm.position.y, pivot.position.z + Math.sin(a) * (r + 5));
         });
       };
     } else if (config.id === "opensource") {
@@ -578,7 +619,6 @@ export function createSolarSystem(
         skyMat.opacity = 0.44;
         starMat.uniforms.uOpacity.value = 0.92;
         starMat.uniforms.uColorTint.value.setHex(0xffffff);
-        (lightGrid.material as THREE.Material).opacity = 0.05;
         for (const m of orbitMats) m.opacity = 0.22;
       } else {
         scene.background = new THREE.Color(0xeef2f9);
@@ -589,18 +629,31 @@ export function createSolarSystem(
         skyDome.visible = false;
         starMat.uniforms.uOpacity.value = 0.28;
         starMat.uniforms.uColorTint.value.setHex(0x334155);
-        (lightGrid.material as THREE.Material).opacity = 0.28;
         for (const m of orbitMats) m.opacity = 0.38;
       }
     },
     setPixelRatio(dpr) {
       starMat.uniforms.uPixelRatio.value = dpr;
     },
-    update(time, dt, orbitFrozen) {
+    update(time, dt, orbitFrozen, shipPos) {
       for (const sm of shaderMaterials) {
         if (sm.uniforms.uTime) {
           sm.uniforms.uTime.value = time;
         }
+      }
+
+      // Feed real-time gravity wells from all 7 celestial bodies + live Starfury position
+      const wells = spacetimeMat.uniforms.uWells.value as THREE.Vector4[];
+      let wIdx = 0;
+      for (const b of bodies.values()) {
+        if (wIdx < wells.length) {
+          const mass = b.config.id === "core" ? 560 : b.config.size * b.config.size * 42;
+          wells[wIdx].set(b.pivot.position.x, b.pivot.position.y, b.pivot.position.z, mass);
+          wIdx++;
+        }
+      }
+      if (shipPos) {
+        spacetimeMat.uniforms.uShipPos.value.copy(shipPos);
       }
 
       portalRings[0].rotation.x = time * 0.16;

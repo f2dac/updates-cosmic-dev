@@ -14,6 +14,7 @@ export interface Certificate {
   completedDate: string;
   trainingHours: number;
   verifyUrl: string;
+  pdfUrl: string;
   uuid: string;
   category: string;
   badgeLabel: string;
@@ -83,6 +84,11 @@ export interface CosmicBody {
   metricBadge: string;
   align: "left" | "right" | "center";
   cameraOffset: [number, number, number];
+  bossName?: string;
+  bossTitle?: string;
+  bossColor?: string;
+  bossAccent?: string;
+  bossPattern?: "monolith" | "leviathan" | "sentinel" | "vortex" | "titan" | "chronos";
 }
 
 export const PROFILE = {
@@ -149,6 +155,7 @@ export const AISEC_CERTIFICATES: Certificate[] = [
     completedDate: "December 25, 2026",
     trainingHours: 2,
     verifyUrl: "https://aisec.university/verify/304089c8-10b2-4fb4-a316-b01468a63d77",
+    pdfUrl: "./assets/cert-llm-security-fundamentals.pdf",
     uuid: "304089c8-10b2-4fb4-a316-b01468a63d77",
     category: "LLM Security",
     badgeLabel: "LLM SEC",
@@ -160,6 +167,7 @@ export const AISEC_CERTIFICATES: Certificate[] = [
     completedDate: "December 25, 2026",
     trainingHours: 2,
     verifyUrl: "https://aisec.university/verify/98ff0fb0-aa3c-4a98-8fa9-73d38c9c7001",
+    pdfUrl: "./assets/cert-managing-agentic-employees.pdf",
     uuid: "98ff0fb0-aa3c-4a98-8fa9-73d38c9c7001",
     category: "Agentic Governance",
     badgeLabel: "AGENTIC",
@@ -171,6 +179,7 @@ export const AISEC_CERTIFICATES: Certificate[] = [
     completedDate: "December 25, 2026",
     trainingHours: 1,
     verifyUrl: "https://aisec.university/verify/b3edfd7f-3bc2-4291-926c-fc5850126037",
+    pdfUrl: "./assets/cert-zero-touch-api-governance.pdf",
     uuid: "b3edfd7f-3bc2-4291-926c-fc5850126037",
     category: "API Governance",
     badgeLabel: "API GOV",
@@ -182,6 +191,7 @@ export const AISEC_CERTIFICATES: Certificate[] = [
     completedDate: "December 24, 2026",
     trainingHours: 2,
     verifyUrl: "https://aisec.university/verify/15d439ee-9c74-46d3-8f9c-a16e2620bf2f",
+    pdfUrl: "./assets/cert-mcp-security-fundamentals.pdf",
     uuid: "15d439ee-9c74-46d3-8f9c-a16e2620bf2f",
     category: "Protocol Security",
     badgeLabel: "MCP SEC",
@@ -193,6 +203,7 @@ export const AISEC_CERTIFICATES: Certificate[] = [
     completedDate: "December 24, 2026",
     trainingHours: 1.5,
     verifyUrl: "https://aisec.university/verify/26fd195f-9a4b-4aa6-bc20-8dbd8c68f003",
+    pdfUrl: "./assets/cert-ai-security-for-everyone.pdf",
     uuid: "26fd195f-9a4b-4aa6-bc20-8dbd8c68f003",
     category: "AI Literacy",
     badgeLabel: "AI SEC",
@@ -204,6 +215,7 @@ export const AISEC_CERTIFICATES: Certificate[] = [
     completedDate: "December 23, 2026",
     trainingHours: 2,
     verifyUrl: "https://aisec.university/verify/ad217721-92f7-4b8f-b76a-836b9807e32b",
+    pdfUrl: "./assets/cert-introduction-to-ai-security.pdf",
     uuid: "ad217721-92f7-4b8f-b76a-836b9807e32b",
     category: "Foundations",
     badgeLabel: "INTRO SEC",
@@ -738,6 +750,11 @@ export const COSMIC_BODIES: CosmicBody[] = [
     metricBadge: "CEO Office · Aurora Design PCL",
     align: "left",
     cameraOffset: [5.5, 2.5, 9.5],
+    bossName: "SOLARIS MONOLITH PRIME",
+    bossTitle: "Guardian of Mars Command",
+    bossColor: "#f15a29",
+    bossAccent: "#fde68a",
+    bossPattern: "monolith",
   },
   {
     id: "projects",
@@ -761,6 +778,11 @@ export const COSMIC_BODIES: CosmicBody[] = [
     metricBadge: "5 Flagship Production Systems",
     align: "right",
     cameraOffset: [-6.5, 2.6, 10.5],
+    bossName: "SEISMIC LEVIATHAN",
+    bossTitle: "Orbital Tectonic Core",
+    bossColor: "#06b6d4",
+    bossAccent: "#a5f3fc",
+    bossPattern: "leviathan",
   },
   {
     id: "security",
@@ -784,6 +806,11 @@ export const COSMIC_BODIES: CosmicBody[] = [
     metricBadge: "6 AISEC Certs · 10.5 Hrs Verified",
     align: "left",
     cameraOffset: [6.0, 2.2, 9.8],
+    bossName: "AEGIS NULL-SENTINEL",
+    bossTitle: "Zero-Trust Defense Matrix",
+    bossColor: "#10b981",
+    bossAccent: "#6ee7b7",
+    bossPattern: "sentinel",
   },
   {
     id: "opensource",
@@ -807,6 +834,11 @@ export const COSMIC_BODIES: CosmicBody[] = [
     metricBadge: "github.com/f2dac · 6 Merged PRs",
     align: "right",
     cameraOffset: [-5.8, 2.4, 9.2],
+    bossName: "VORTEX COMPILER",
+    bossTitle: "Recursive Swarm Sovereign",
+    bossColor: "#8b5cf6",
+    bossAccent: "#ddd6fe",
+    bossPattern: "vortex",
   },
   {
     id: "armory",
@@ -832,6 +864,11 @@ export const COSMIC_BODIES: CosmicBody[] = [
     metricBadge: "6 Tool Domains · 55+ Technologies",
     align: "left",
     cameraOffset: [6.8, 3.8, 11.2],
+    bossName: "TITAN HYPER-FORGE",
+    bossTitle: "Armory Dreadnought Core",
+    bossColor: "#3b82f6",
+    bossAccent: "#bfdbfe",
+    bossPattern: "titan",
   },
   {
     id: "career",
@@ -857,6 +894,11 @@ export const COSMIC_BODIES: CosmicBody[] = [
     metricBadge: "14 Roles · 5 Industries · Contact Open",
     align: "right",
     cameraOffset: [-6.8, 3.2, 11.5],
+    bossName: "CHRONOS RING SOVEREIGN",
+    bossTitle: "Lord of the 16-Year Orbit",
+    bossColor: "#e879f9",
+    bossAccent: "#fde68a",
+    bossPattern: "chronos",
   },
 ];
 

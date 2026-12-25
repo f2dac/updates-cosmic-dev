@@ -2,8 +2,13 @@ import * as THREE from "three";
 import { COSMIC_BODIES, type SectorId } from "../data/profile.ts";
 import { createSolarSystem, type QualityTier, type SolarSystemHandle } from "./solarSystem.ts";
 import { createStarfury, type StarfuryHandle } from "./starfury.ts";
+import {
+  BattleEngine,
+  type BattleState,
+  type Difficulty,
+} from "./battleEngine.ts";
 
-export type CameraMode = "story" | "orbit" | "pilot";
+export type CameraMode = "story" | "orbit" | "pilot" | "battle";
 
 export interface ProjectedLabel {
   id: SectorId;
@@ -22,6 +27,9 @@ export interface PilotTelemetry {
   y: number;
   z: number;
   fps: number;
+  gravityG: number;
+  timeDilation: number;
+  minClearance: number;
   nearestId: SectorId;
   nearestLabel: string;
   nearestDist: number;
@@ -38,6 +46,7 @@ export interface CosmicEngineCallbacks {
   onHoverBody: (sectorId: SectorId | null) => void;
   onProjectedLabels: (labels: ProjectedLabel[]) => void;
   onTelemetry?: (telemetry: PilotTelemetry) => void;
+  onBattleState?: (state: BattleState) => void;
 }
 
 declare global {
@@ -50,6 +59,9 @@ declare global {
       shipPos: { x: number; y: number; z: number };
       shipYaw: number;
       shipForward: { x: number; y: number; z: number };
+      gravityG: number;
+      timeDilation: number;
+      minClearance: number;
     };
   }
 }
@@ -62,6 +74,13 @@ function detectQualityTier(): QualityTier {
   return "high";
 }
 
+function shortestAngleDiff(from: number, to: number): number {
+  let d = to - from;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
 export class CosmicEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
@@ -69,6 +88,7 @@ export class CosmicEngine {
   private camera: THREE.PerspectiveCamera;
   private solarSystem: SolarSystemHandle;
   private starfury: StarfuryHandle;
+  private battle: BattleEngine;
   private callbacks: CosmicEngineCallbacks;
 
   private qualityTier: QualityTier;
@@ -106,12 +126,19 @@ export class CosmicEngine {
   private keys = new Set<string>();
   private virtualInput: VirtualFlightInput = { forward: 0, turn: 0, vertical: 0 };
   private shipPos = new THREE.Vector3(0, 2.5, 22);
-  private shipYaw = Math.PI; // Faces -Z (toward the central Sun at origin!)
+  private shipYaw = Math.PI;
   private shipVel = new THREE.Vector3();
   private shipInspectYaw = 0;
   private shipInspectPitch = 0.24;
   private targetInspectYaw = 0;
   private targetInspectPitch = 0.24;
+
+  // Space-time physics telemetry
+  private currentGravityG = 0;
+  private currentTimeDilation = 1;
+  private currentMinClearance = 20;
+  private battlePlanetId: Exclude<SectorId, "core"> = "aurora";
+  private battleStartPos = new THREE.Vector3();
 
   // Performance & adaptive DPR monitoring
   private fpsFrames = 0;
@@ -125,6 +152,7 @@ export class CosmicEngine {
   private tmpDesiredCam = new THREE.Vector3();
   private tmpLook = new THREE.Vector3();
   private tmpForward = new THREE.Vector3();
+  private tmpPush = new THREE.Vector3();
 
   private rafId = 0;
   private clock = new THREE.Clock();
@@ -144,7 +172,7 @@ export class CosmicEngine {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(50, width / Math.max(1, height), 0.1, 600);
+    this.camera = new THREE.PerspectiveCamera(50, width / Math.max(1, height), 0.1, 650);
     this.camera.position.set(0, 4, 24);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -171,6 +199,10 @@ export class CosmicEngine {
     this.starfury.group.rotation.y = this.shipYaw;
     this.scene.add(this.starfury.group);
 
+    this.battle = new BattleEngine(this.scene, (s) => {
+      this.callbacks.onBattleState?.(s);
+    });
+
     this.bindEvents();
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
@@ -186,6 +218,59 @@ export class CosmicEngine {
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+  }
+
+  /**
+   * Hard collision-free clearance solver:
+   * Guarantees neither the camera nor the Starfury can ever pass through the Sun or any planet.
+   */
+  private enforceSafeClearance(pos: THREE.Vector3, extraMargin: number): number {
+    let minClear = Infinity;
+    for (const b of this.solarSystem.bodies.values()) {
+      const safeR =
+        b.config.size * (b.config.id === "core" ? 1.9 : b.config.hasRing ? 2.15 : 1.78) +
+        extraMargin;
+      this.tmpPush.subVectors(pos, b.pivot.position);
+      const dist = this.tmpPush.length();
+      const clearance = dist - safeR;
+      if (clearance < minClear) minClear = clearance;
+      if (dist < safeR) {
+        if (dist < 0.001) {
+          this.tmpPush.set(0, 1, 0);
+        } else {
+          this.tmpPush.divideScalar(dist);
+        }
+        pos.copy(b.pivot.position).addScaledVector(this.tmpPush, safeR);
+        minClear = 0;
+      }
+    }
+    return Math.max(0, minClear);
+  }
+
+  /**
+   * Computes simulated inverse-square space-time gravitational pull & time dilation
+   * around the nearest massive bodies.
+   */
+  private computeGravity(pos: THREE.Vector3, outAccel?: THREE.Vector3): { g: number; dilation: number } {
+    if (outAccel) outAccel.set(0, 0, 0);
+    let totalG = 0;
+    for (const b of this.solarSystem.bodies.values()) {
+      const influenceR = b.config.size * (b.config.id === "core" ? 6.5 : 5.8);
+      this.tmpPush.subVectors(b.pivot.position, pos);
+      const dist = this.tmpPush.length();
+      if (dist > 0.5 && dist < influenceR) {
+        const mass = b.config.id === "core" ? 260 : b.config.size * b.config.size * 22;
+        const accelMag = Math.min(8.5, mass / (dist * dist + 14));
+        const gLocal = (1 - dist / influenceR) * (b.config.id === "core" ? 3.8 : 2.1);
+        totalG += gLocal;
+        if (outAccel) {
+          outAccel.addScaledVector(this.tmpPush.normalize(), accelMag);
+        }
+      }
+    }
+    const gClamped = Math.min(4.5, totalG);
+    const dilation = Math.max(0.78, 1 - gClamped * 0.048);
+    return { g: Number(gClamped.toFixed(2)), dilation: Number(dilation.toFixed(2)) };
   }
 
   private getPinchDistance(): number {
@@ -207,6 +292,9 @@ export class CosmicEngine {
       this.isRightDragging = true;
     } else if (e.button === 0) {
       this.isLeftDragging = true;
+      if (this.mode === "battle") {
+        this.battle.setFiring(true);
+      }
     }
   };
 
@@ -221,7 +309,6 @@ export class CosmicEngine {
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
 
-    // Two-finger pinch zoom in Orbit mode
     if (this.mode === "orbit" && this.activePointers.size === 2) {
       const pinchDist = this.getPinchDistance();
       if (this.lastPinchDist > 0 && pinchDist > 0) {
@@ -243,7 +330,7 @@ export class CosmicEngine {
     }
 
     if (
-      this.mode === "pilot" &&
+      (this.mode === "pilot" || this.mode === "battle") &&
       (this.isRightDragging || (this.isLeftDragging && (e.shiftKey || e.pointerType === "touch")))
     ) {
       this.targetInspectYaw -= dx * 0.008;
@@ -261,12 +348,15 @@ export class CosmicEngine {
       this.lastPinchDist = 0;
     }
     const moved = Math.hypot(e.clientX - this.pointerDownX, e.clientY - this.pointerDownY);
-    if (e.button === 0 && moved < 7) {
+    if (e.button === 0 && moved < 7 && this.mode !== "battle") {
       const hit = this.pickBody();
       if (hit) {
         this.focusBody(hit);
         this.callbacks.onSelectSector(hit);
       }
+    }
+    if (e.button === 0 && this.mode === "battle") {
+      this.battle.setFiring(false);
     }
     this.isLeftDragging = false;
     this.isRightDragging = false;
@@ -284,7 +374,7 @@ export class CosmicEngine {
   };
 
   private onContextMenu = (e: MouseEvent) => {
-    if (this.mode === "pilot" || this.mode === "orbit") {
+    if (this.mode === "pilot" || this.mode === "orbit" || this.mode === "battle") {
       e.preventDefault();
     }
   };
@@ -297,6 +387,10 @@ export class CosmicEngine {
     if (this.mode === "pilot" && code === "Space") {
       e.preventDefault();
     }
+    if (this.mode === "battle" && (code === "Space" || code === "KeyF")) {
+      e.preventDefault();
+      this.battle.setFiring(true);
+    }
     if (this.mode === "pilot" && code === "KeyR") {
       this.shipPos.set(0, 2.5, 22);
       this.shipYaw = Math.PI;
@@ -307,6 +401,9 @@ export class CosmicEngine {
 
   private onKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
+    if (this.mode === "battle" && (e.code === "Space" || e.code === "KeyF")) {
+      this.battle.setFiring(false);
+    }
   };
 
   private onVisibilityChange = () => {
@@ -339,6 +436,11 @@ export class CosmicEngine {
 
   public setMode(mode: CameraMode) {
     if (this.mode === mode) return;
+    if (this.mode === "battle" && mode !== "battle") {
+      this.battle.exit();
+      this.camera.fov = 50;
+      this.camera.updateProjectionMatrix();
+    }
     this.mode = mode;
     if (mode === "orbit") {
       this.focusedBodyId = null;
@@ -346,11 +448,47 @@ export class CosmicEngine {
       this.targetPolar = 1.2;
     } else if (mode === "pilot") {
       this.shipPos.copy(this.starfury.group.position);
+      this.enforceSafeClearance(this.shipPos, 1.8);
       this.shipYaw = Math.PI;
       this.shipVel.set(0, 0, 0);
       this.targetInspectYaw = 0;
       this.targetInspectPitch = 0.24;
     }
+  }
+
+  public startPlanetBattle(planetId: Exclude<SectorId, "core">, difficulty: Difficulty) {
+    const body = this.solarSystem.bodies.get(planetId);
+    if (!body) return;
+    this.battlePlanetId = planetId;
+    this.mode = "battle";
+    this.battleStartPos.copy(this.shipPos);
+    const bp = body.pivot.position;
+    const entryR = body.config.size * 2.75 + 9;
+    this.shipPos.set(bp.x, bp.y + 1.8, bp.z + entryR);
+    this.shipYaw = Math.PI;
+    this.shipVel.set(0, 0, 0);
+    this.targetInspectYaw = 0;
+    this.targetInspectPitch = 0.22;
+    this.battle.start(planetId, difficulty, bp);
+  }
+
+  public skipCutscene() {
+    this.battle.skipCutscene();
+  }
+
+  public exitBattle() {
+    this.battle.exit();
+    this.camera.fov = 50;
+    this.camera.updateProjectionMatrix();
+    this.mode = "pilot";
+  }
+
+  public setBattleFiring(active: boolean) {
+    this.battle.setFiring(active);
+  }
+
+  public setAudioMuted(muted: boolean) {
+    this.battle.setMuted(muted);
   }
 
   public setScrollProgress(progress: number) {
@@ -387,7 +525,7 @@ export class CosmicEngine {
       if (this.mode === "pilot") {
         const bp = body.pivot.position;
         this.shipPos.set(bp.x, bp.y + 1.8, bp.z + body.config.size * 4.4);
-        this.shipYaw = Math.PI; // Nose points straight toward the planet (-Z)
+        this.shipYaw = Math.PI;
         this.shipVel.set(0, 0, 0);
       }
     }
@@ -408,32 +546,50 @@ export class CosmicEngine {
 
     const posA = bodyA.pivot.position;
     const posB = bodyB.pivot.position;
+    const aspectPull = window.innerWidth < 640 ? 1.24 : 1.0;
 
-    const offA = bodyA.config.cameraOffset;
-    const offB = bodyB.config.cameraOffset;
+    // Cylindrical polar arc around Solar Core so the travel path curves AROUND stars & planets
+    const rA = Math.max(18, Math.hypot(posA.x, posA.z) + bodyA.config.size * 4.2 * aspectPull);
+    const rB = Math.max(18, Math.hypot(posB.x, posB.z) + bodyB.config.size * 4.2 * aspectPull);
+    const angA = idxA === 0 ? 0.1 : Math.atan2(posA.x, posA.z);
+    const angB = idxB === 0 ? 0.1 : Math.atan2(posB.x, posB.z);
+    const camAng = angA + shortestAngleDiff(angA, angB) * smoothT;
+    const camR = THREE.MathUtils.lerp(rA, rB, smoothT);
+    const camY = THREE.MathUtils.lerp(posA.y + 3.2, posB.y + 3.2, smoothT) + this.parallax.y * 0.65;
 
-    // Slight pullback on narrow mobile viewports so planets stay framed cleanly
-    const aspectPull = window.innerWidth < 640 ? 1.28 : 1.0;
-
-    const camX = THREE.MathUtils.lerp(posA.x + offA[0], posB.x + offB[0], smoothT) + this.parallax.x * 1.1;
-    const camY = THREE.MathUtils.lerp(posA.y + offA[1], posB.y + offB[1], smoothT) + this.parallax.y * 0.7;
-    const camZ = THREE.MathUtils.lerp(posA.z + offA[2] * aspectPull, posB.z + offB[2] * aspectPull, smoothT);
-
-    this.tmpDesiredCam.set(camX, camY, camZ);
-    this.camera.position.lerp(this.tmpDesiredCam, 0.09);
+    this.tmpDesiredCam.set(
+      Math.sin(camAng) * camR + this.parallax.x * 0.9,
+      camY,
+      Math.cos(camAng) * camR
+    );
+    this.enforceSafeClearance(this.tmpDesiredCam, 2.2);
+    this.camera.position.lerp(this.tmpDesiredCam, 0.085);
+    this.enforceSafeClearance(this.camera.position, 2.0);
 
     this.tmpLook.lerpVectors(posA, posB, smoothT);
     this.camera.lookAt(this.tmpLook);
 
-    // Position Super Starfury gracefully ahead of camera, nose (+Z) aimed straight at the destination planet
-    const shipGoal = new THREE.Vector3(
-      this.tmpLook.x * 0.35 + this.camera.position.x * 0.65 - (window.innerWidth < 640 ? 0.5 : 1.4),
-      this.camera.position.y - 1.35 + Math.sin(this.elapsed * 1.8) * 0.18,
-      this.camera.position.z - 5.5
-    );
-    this.starfury.group.position.lerp(shipGoal, 0.075);
+    // Position the sleek 0.25x Starfury ahead along the collision-free arc
+    const shipDir = new THREE.Vector3().subVectors(this.tmpLook, this.camera.position).normalize();
+    const shipGoal = this.camera.position
+      .clone()
+      .addScaledVector(shipDir, 4.6)
+      .add(new THREE.Vector3(window.innerWidth < 640 ? -0.3 : -0.95, -0.85, 0));
+    this.enforceSafeClearance(shipGoal, 1.4);
+    this.starfury.group.position.lerp(shipGoal, 0.08);
+    this.currentMinClearance = this.enforceSafeClearance(this.starfury.group.position, 1.2);
     this.starfury.group.lookAt(this.tmpLook);
-    this.starfury.update(this.elapsed, 0.42, -this.parallax.x * 0.2, this.parallax.y * 0.1);
+    this.starfury.update(this.elapsed, 0.45, -this.parallax.x * 0.2, this.parallax.y * 0.1);
+
+    const grav = this.computeGravity(this.starfury.group.position);
+    this.currentGravityG = grav.g;
+    this.currentTimeDilation = grav.dilation;
+
+    const targetFov = 50 + Math.min(5, grav.g * 1.4);
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov += (targetFov - this.camera.fov) * 0.08;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private updateOrbitCamera() {
@@ -467,29 +623,34 @@ export class CosmicEngine {
       this.orbitPivot.y + this.orbitDistance * Math.cos(this.orbitPolar),
       this.orbitPivot.z + this.orbitDistance * sinP * Math.cos(this.orbitAzimuth)
     );
-
+    this.enforceSafeClearance(this.tmpDesiredCam, 2.0);
     this.camera.position.lerp(this.tmpDesiredCam, 0.12);
     this.camera.lookAt(this.orbitPivot);
 
-    // Escort orbit: nose (+Z) points directly toward lookAhead along the circular flight path
-    const escortAngle = this.elapsed * 0.35;
-    const escortR = this.focusedBodyId ? 5.2 : 10.5;
+    const escortAngle = this.elapsed * 0.42;
+    const escortR = this.focusedBodyId ? 5.6 : 11.2;
     const escortGoal = new THREE.Vector3(
       this.orbitPivot.x + Math.cos(escortAngle) * escortR,
-      this.orbitPivot.y + Math.sin(this.elapsed * 0.9) * 1.1 + 1.6,
+      this.orbitPivot.y + Math.sin(this.elapsed * 0.9) * 1.1 + 1.4,
       this.orbitPivot.z + Math.sin(escortAngle) * escortR
     );
+    this.enforceSafeClearance(escortGoal, 1.3);
     this.starfury.group.position.lerp(escortGoal, 0.06);
+    this.currentMinClearance = this.enforceSafeClearance(this.starfury.group.position, 1.2);
     const lookAhead = new THREE.Vector3(
       this.orbitPivot.x + Math.cos(escortAngle + 0.35) * escortR,
-      this.orbitPivot.y + Math.sin((this.elapsed + 0.35) * 0.9) * 1.1 + 1.6,
+      this.orbitPivot.y + Math.sin((this.elapsed + 0.35) * 0.9) * 1.1 + 1.4,
       this.orbitPivot.z + Math.sin(escortAngle + 0.35) * escortR
     );
     this.starfury.group.lookAt(lookAhead);
     this.starfury.update(this.elapsed, 0.55, -0.25, 0);
+
+    const grav = this.computeGravity(this.starfury.group.position);
+    this.currentGravityG = grav.g;
+    this.currentTimeDilation = grav.dilation;
   }
 
-  private updatePilotCamera(dt: number) {
+  private updatePilotOrBattleCamera(dt: number, isBattle: boolean) {
     const keyForward =
       (this.keys.has("KeyW") || this.keys.has("ArrowUp") ? 1 : 0) -
       (this.keys.has("KeyS") || this.keys.has("ArrowDown") ? 1 : 0);
@@ -497,8 +658,10 @@ export class CosmicEngine {
       (this.keys.has("KeyA") || this.keys.has("ArrowLeft") ? 1 : 0) -
       (this.keys.has("KeyD") || this.keys.has("ArrowRight") ? 1 : 0);
     const keyVert =
-      (this.keys.has("Space") ? 1 : 0) -
-      (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") ? 1 : 0);
+      (this.keys.has("Space") && !isBattle ? 1 : 0) -
+      (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") ? 1 : 0) +
+      (isBattle && this.keys.has("KeyE") ? 1 : 0) -
+      (isBattle && this.keys.has("KeyQ") ? 1 : 0);
 
     const forwardInput = THREE.MathUtils.clamp(keyForward + this.virtualInput.forward, -1, 1);
     const turnInput = THREE.MathUtils.clamp(keyTurn + this.virtualInput.turn, -1, 1);
@@ -509,13 +672,54 @@ export class CosmicEngine {
       Math.abs(turnInput) > 0.01 ||
       Math.abs(vertInput) > 0.01;
 
+    // Handle Planet-Entry Cutscene dive
+    if (isBattle) {
+      const bState = this.battle.getState();
+      const body = this.solarSystem.bodies.get(this.battlePlanetId)!;
+      const bp = body.pivot.position;
+      this.battle.update(
+        dt,
+        this.elapsed,
+        bp,
+        this.shipPos,
+        this.shipVel,
+        this.tmpForward.set(Math.sin(this.shipYaw), 0, Math.cos(this.shipYaw))
+      );
+
+      if (bState.phase === "cutscene") {
+        const p = bState.cutsceneProgress;
+        const ease = p * p * (3 - 2 * p);
+        const startPos = this.battleStartPos.clone().lerp(new THREE.Vector3(bp.x, bp.y + 4, bp.z + 24), 0.3);
+        const endPos = new THREE.Vector3(bp.x, bp.y + 1.4, bp.z + body.config.size * 2.8 + 8);
+        this.shipPos.lerpVectors(startPos, endPos, ease);
+        this.enforceSafeClearance(this.shipPos, 1.5);
+        this.starfury.group.position.copy(this.shipPos);
+        this.starfury.group.lookAt(bp);
+        this.starfury.update(this.elapsed, 1.0, Math.sin(p * Math.PI) * 0.45, 0);
+
+        const camPos = this.shipPos.clone().add(new THREE.Vector3(Math.sin(ease * Math.PI) * 4.5, 2.2, 6.2));
+        this.enforceSafeClearance(camPos, 1.8);
+        this.camera.position.lerp(camPos, 0.16);
+        this.camera.lookAt(bp);
+
+        const warpFov = 50 + Math.sin(p * Math.PI) * 22;
+        this.camera.fov = warpFov;
+        this.camera.updateProjectionMatrix();
+        return;
+      }
+
+      // Restore crisp combat FOV
+      if (Math.abs(this.camera.fov - 54) > 0.1) {
+        this.camera.fov += (54 - this.camera.fov) * 0.1;
+        this.camera.updateProjectionMatrix();
+      }
+    }
+
     let effForward = forwardInput;
     let effTurn = turnInput;
     let effVert = vertInput;
 
-    // When Auto Play Storytelling is running and user isn't steering manually,
-    // smoothly autopilot the Starfury nose-first toward an orbit around the current chapter planet
-    if (this.autoPlay && !hasManualInput) {
+    if (!isBattle && this.autoPlay && !hasManualInput) {
       const autoBody = this.solarSystem.bodies.get(this.autoChapterId);
       if (autoBody) {
         const bp = autoBody.pivot.position;
@@ -529,9 +733,7 @@ export class CosmicEngine {
         const dy = wy - this.shipPos.y;
         const dz = wz - this.shipPos.z;
         const desiredYaw = Math.atan2(dx, dz);
-        let diff = desiredYaw - this.shipYaw;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
+        const diff = shortestAngleDiff(this.shipYaw, desiredYaw);
 
         effTurn = THREE.MathUtils.clamp(diff * 1.35, -0.75, 0.75);
         effForward = Math.hypot(dx, dz) > 1.8 ? 0.52 : 0.25;
@@ -539,15 +741,22 @@ export class CosmicEngine {
       }
     }
 
-    this.shipYaw += effTurn * dt * 1.85;
-
-    // +Z is nose-forward on Starfury: rotating +Z by shipYaw around Y yields (sin(yaw), 0, cos(yaw))
+    this.shipYaw += effTurn * dt * 2.0;
     this.tmpForward.set(Math.sin(this.shipYaw), 0, Math.cos(this.shipYaw));
 
-    const speedMax = 24;
+    // Apply simulated gravitational pull near massive bodies
+    const gravAccel = new THREE.Vector3();
+    const grav = this.computeGravity(this.shipPos, gravAccel);
+    this.currentGravityG = grav.g;
+    this.currentTimeDilation = grav.dilation;
+
+    const speedMax = isBattle ? 26 : 24;
     const accel = 44;
     this.shipVel.addScaledVector(this.tmpForward, effForward * accel * dt);
     this.shipVel.y += effVert * accel * 0.72 * dt;
+    if (!isBattle) {
+      this.shipVel.addScaledVector(gravAccel, dt * 0.65);
+    }
     this.shipVel.multiplyScalar(Math.pow(0.08, dt));
     if (this.shipVel.length() > speedMax) {
       this.shipVel.setLength(speedMax);
@@ -558,36 +767,41 @@ export class CosmicEngine {
       this.shipPos.setLength(115);
     }
 
+    // Hard collision-free clearance from all stars and planets!
+    this.currentMinClearance = this.enforceSafeClearance(this.shipPos, 1.35);
+
     this.starfury.group.position.copy(this.shipPos);
     this.starfury.group.rotation.set(0, this.shipYaw, 0);
-    this.starfury.update(
-      this.elapsed,
-      effForward,
-      -effTurn * 0.5, // Left turn dips left wing
-      -effVert * 0.22 // Ascend pitches nose up
-    );
+    this.starfury.update(this.elapsed, effForward, -effTurn * 0.52, -effVert * 0.22);
 
-    // Smooth spring-back on right-click release
     if (!this.isRightDragging) {
       this.targetInspectYaw *= Math.pow(0.02, dt);
-      this.targetInspectPitch += (0.24 - this.targetInspectPitch) * Math.min(1, dt * 4.5);
+      this.targetInspectPitch += (0.22 - this.targetInspectPitch) * Math.min(1, dt * 4.5);
     }
     this.shipInspectYaw += (this.targetInspectYaw - this.shipInspectYaw) * Math.min(1, dt * 10);
     this.shipInspectPitch += (this.targetInspectPitch - this.shipInspectPitch) * Math.min(1, dt * 10);
 
-    // Trail directly behind the thrusters (-forwardDir rotated by inspect angles)
-    const camDist = window.innerWidth < 640 ? 6.8 : 5.8;
+    const camDist = isBattle ? 4.4 : window.innerWidth < 640 ? 4.8 : 4.2;
     const totalYaw = this.shipYaw + this.shipInspectYaw;
     const offset = new THREE.Vector3(
       -Math.sin(totalYaw) * Math.cos(this.shipInspectPitch) * camDist,
-      Math.sin(this.shipInspectPitch) * camDist + 1.05,
+      Math.sin(this.shipInspectPitch) * camDist + 0.85,
       -Math.cos(totalYaw) * Math.cos(this.shipInspectPitch) * camDist
     );
     this.tmpDesiredCam.copy(this.shipPos).add(offset);
-    this.camera.position.lerp(this.tmpDesiredCam, 0.14);
-    this.tmpLook.copy(this.shipPos).addScaledVector(this.tmpForward, 2.2);
-    this.tmpLook.y += 0.3;
+    this.enforceSafeClearance(this.tmpDesiredCam, 1.6);
+    this.camera.position.lerp(this.tmpDesiredCam, 0.16);
+    this.tmpLook.copy(this.shipPos).addScaledVector(this.tmpForward, isBattle ? 6 : 2.2);
+    this.tmpLook.y += 0.22;
     this.camera.lookAt(this.tmpLook);
+
+    if (!isBattle) {
+      const targetFov = 50 + Math.min(6, grav.g * 1.4);
+      if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+        this.camera.fov += (targetFov - this.camera.fov) * 0.08;
+        this.camera.updateProjectionMatrix();
+      }
+    }
 
     if (this.callbacks.onTelemetry && this.elapsed - this.lastTelemetryTime > 0.08) {
       this.lastTelemetryTime = this.elapsed;
@@ -608,6 +822,9 @@ export class CosmicEngine {
         y: Math.round(this.shipPos.y),
         z: Math.round(this.shipPos.z),
         fps: this.currentFps,
+        gravityG: this.currentGravityG,
+        timeDilation: this.currentTimeDilation,
+        minClearance: Number(this.currentMinClearance.toFixed(1)),
         nearestId,
         nearestLabel,
         nearestDist: Math.round(nearestDist),
@@ -616,6 +833,11 @@ export class CosmicEngine {
   }
 
   private updateHoverAndLabels() {
+    if (this.mode === "battle") {
+      this.callbacks.onProjectedLabels([]);
+      return;
+    }
+
     const hovered = this.pickBody();
     if (hovered !== this.hoveredBodyId) {
       this.hoveredBodyId = hovered;
@@ -671,7 +893,6 @@ export class CosmicEngine {
       this.fpsFrames = 0;
       this.fpsTimer = 0;
 
-      // Adaptive DPR scaler to keep 60 FPS+ smooth on mobile/laptops
       if (this.currentFps < 46 && this.currentPixelRatio > 1.0) {
         this.lowFpsStreak += 1;
         if (this.lowFpsStreak >= 2) {
@@ -701,6 +922,9 @@ export class CosmicEngine {
           y: 0,
           z: Number(this.tmpForward.z.toFixed(3)),
         },
+        gravityG: this.currentGravityG,
+        timeDilation: this.currentTimeDilation,
+        minClearance: Number(this.currentMinClearance.toFixed(2)),
       };
     }
   }
@@ -713,15 +937,18 @@ export class CosmicEngine {
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.elapsed += dt;
 
-    const orbitFrozen = this.mode === "orbit" && this.focusedBodyId !== null;
-    this.solarSystem.update(this.elapsed, dt, orbitFrozen);
+    const orbitFrozen =
+      (this.mode === "orbit" && this.focusedBodyId !== null) || this.mode === "battle";
+    this.solarSystem.update(this.elapsed, dt, orbitFrozen, this.starfury.group.position);
 
     if (this.mode === "story") {
       this.updateStoryCamera();
     } else if (this.mode === "orbit") {
       this.updateOrbitCamera();
+    } else if (this.mode === "battle") {
+      this.updatePilotOrBattleCamera(dt, true);
     } else {
-      this.updatePilotCamera(dt);
+      this.updatePilotOrBattleCamera(dt, false);
     }
 
     this.updateHoverAndLabels();
@@ -743,6 +970,7 @@ export class CosmicEngine {
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    this.battle.dispose();
     this.solarSystem.dispose();
     this.starfury.dispose();
     this.renderer.dispose();

@@ -23,7 +23,7 @@ export function createStarfury(): StarfuryHandle {
   const model = new THREE.Group();
   const hullGroup = new THREE.Group();
   hullGroup.rotation.y = Math.PI; // Flip so nose points along +Z and thrusters trail along -Z!
-  hullGroup.scale.setScalar(0.5); // Scaled down 2x for sleeker cosmic proportions
+  hullGroup.scale.setScalar(0.25); // Scaled down 4x for epic celestial scale
   model.add(hullGroup);
   group.add(model);
 
@@ -188,8 +188,8 @@ export function createStarfury(): StarfuryHandle {
   hullGroup.add(strobeL, strobeR);
   disposables.push(strobeMatL, strobeMatR, strobeGeo);
 
-  // Dynamic rear ion glow light (scaled to match 0.5x craft)
-  const engineLight = new THREE.PointLight(0x22d3ee, 4, 6, 2);
+  // Dynamic rear ion glow light (scaled to match 0.25x craft)
+  const engineLight = new THREE.PointLight(0x22d3ee, 3.2, 4.5, 2);
   engineLight.position.set(0, 0, 1.9);
   hullGroup.add(engineLight);
 

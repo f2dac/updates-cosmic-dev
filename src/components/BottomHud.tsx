@@ -12,6 +12,7 @@ import {
   ChevronsDown,
   Play,
   Square,
+  Trophy,
 } from "lucide-react";
 import type {
   CameraMode,
@@ -33,6 +34,8 @@ interface BottomHudProps {
   onFocusBody: (id: SectorId | "center") => void;
   onSelectSector: (id: SectorId) => void;
   onVirtualInput: (patch: Partial<VirtualFlightInput>) => void;
+  onOpenScoreboard?: () => void;
+  onQuickBattle?: (planetId: Exclude<SectorId, "core">) => void;
 }
 
 export function BottomHud({
@@ -47,6 +50,8 @@ export function BottomHud({
   onFocusBody,
   onSelectSector,
   onVirtualInput,
+  onOpenScoreboard,
+  onQuickBattle,
 }: BottomHudProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const t = TRANSLATIONS[lang];
@@ -219,6 +224,18 @@ export function BottomHud({
             </span>
           </button>
 
+          {onOpenScoreboard && (
+            <button
+              type="button"
+              onClick={onOpenScoreboard}
+              aria-label="Open scoreboard"
+              className="glass-panel px-2.5 sm:px-3 py-2 rounded-full flex items-center gap-1.5 text-xs font-medium hover:border-amber-400/60 transition-colors cursor-pointer min-h-[38px]"
+            >
+              <Trophy className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden md:inline">Scores</span>
+            </button>
+          )}
+
           {mode === "story" && (
             <button
               type="button"
@@ -262,6 +279,19 @@ export function BottomHud({
                 <span className="hidden sm:inline text-slate-600 dark:text-slate-300 shrink-0">
                   SPD {telemetry.speed}
                 </span>
+                <span className="hidden md:inline text-violet-600 dark:text-violet-300 shrink-0">
+                  {telemetry.gravityG.toFixed(1)}G · {telemetry.timeDilation.toFixed(2)}×t
+                </span>
+                {onQuickBattle && telemetry.nearestId !== "core" && (
+                  <button
+                    type="button"
+                    onClick={() => onQuickBattle(telemetry.nearestId as Exclude<SectorId, "core">)}
+                    className="inline-flex items-center gap-1 text-rose-400 hover:text-rose-300 font-bold cursor-pointer shrink-0"
+                  >
+                    <Crosshair className="w-3 h-3" />
+                    Battle
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onSelectSector(telemetry.nearestId)}

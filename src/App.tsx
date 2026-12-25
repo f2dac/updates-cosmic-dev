@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Lenis from "lenis";
-import { CosmicCanvas } from "./components/CosmicCanvas.tsx";
+import { CosmicCanvas, type CosmicCanvasHandle } from "./components/CosmicCanvas.tsx";
 import { Preloader } from "./components/Preloader.tsx";
 import { Navbar } from "./components/Navbar.tsx";
 import { StoryOverlay } from "./components/StoryOverlay.tsx";
 import { BottomHud } from "./components/BottomHud.tsx";
 import { SectorModal } from "./components/SectorModal.tsx";
 import { PortfolioDossier } from "./components/PortfolioDossier.tsx";
+import { BattleHud } from "./components/BattleHud.tsx";
+import { ScoreboardModal } from "./components/ScoreboardModal.tsx";
 import type {
   CameraMode,
   PilotTelemetry,
   VirtualFlightInput,
 } from "./engine/cosmicEngine.ts";
+import type { BattleState, Difficulty } from "./engine/battleEngine.ts";
 import { COSMIC_BODIES, type SectorId } from "./data/profile.ts";
 import { LANGUAGES, TRANSLATIONS, type LangCode } from "./data/i18n.ts";
 
@@ -40,7 +43,12 @@ export default function App() {
     turn: 0,
     vertical: 0,
   });
+  const [battleState, setBattleState] = useState<BattleState | null>(null);
+  const [scoreboardOpen, setScoreboardOpen] = useState(false);
+  const [pendingScore, setPendingScore] = useState<BattleState | null>(null);
+  const [audioMuted, setAudioMuted] = useState(false);
 
+  const canvasRef = useRef<CosmicCanvasHandle>(null);
   const storyTrackRef = useRef<HTMLDivElement>(null);
   const lenisRef = useRef<Lenis | null>(null);
 
@@ -177,6 +185,29 @@ export default function App() {
     setAutoPlay((prev) => !prev);
   }, []);
 
+  const handleLaunchBattle = useCallback(
+    (planetId: Exclude<SectorId, "core">, difficulty: Difficulty) => {
+      setMode("battle");
+      setPendingScore(null);
+      canvasRef.current?.startPlanetBattle(planetId, difficulty);
+    },
+    []
+  );
+
+  const handleExitBattle = useCallback(() => {
+    canvasRef.current?.exitBattle();
+    setBattleState(null);
+    setMode("pilot");
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    setAudioMuted((prev) => {
+      const next = !prev;
+      canvasRef.current?.setAudioMuted(next);
+      return next;
+    });
+  }, []);
+
   const handleFocusBody = useCallback((id: SectorId | "center") => {
     setFocusedBody(id);
     setFocusTrigger((n) => n + 1);
@@ -223,6 +254,7 @@ export default function App() {
       <Preloader ready={engineReady} />
 
       <CosmicCanvas
+        ref={canvasRef}
         mode={mode}
         lang={lang}
         autoPlay={autoPlay}
@@ -234,6 +266,12 @@ export default function App() {
         virtualInput={virtualInput}
         onSelectSector={(id) => setActiveModal(id)}
         onTelemetry={(t) => setTelemetry(t)}
+        onBattleState={(s) => {
+          setBattleState(s);
+          if (s.phase === "victory" || s.phase === "gameover") {
+            setPendingScore(s);
+          }
+        }}
         onReady={() => setEngineReady(true)}
       />
 
@@ -309,21 +347,51 @@ export default function App() {
         </main>
       )}
 
-      <BottomHud
-        mode={mode}
+      {mode !== "battle" && (
+        <BottomHud
+          mode={mode}
+          lang={lang}
+          autoPlay={autoPlay}
+          onToggleAutoPlay={handleToggleAutoPlay}
+          activeChapter={activeChapter}
+          telemetry={telemetry}
+          onJumpChapter={handleJumpChapter}
+          onSkipToDossier={handleSkipToDossier}
+          onFocusBody={handleFocusBody}
+          onSelectSector={(id) => setActiveModal(id)}
+          onVirtualInput={handleVirtualInput}
+          onOpenScoreboard={() => setScoreboardOpen(true)}
+          onQuickBattle={(planetId) => handleLaunchBattle(planetId, "medium")}
+        />
+      )}
+
+      {mode === "battle" && battleState && (
+        <BattleHud
+          battle={battleState}
+          muted={audioMuted}
+          onToggleMute={handleToggleMute}
+          onSkipCutscene={() => canvasRef.current?.skipCutscene()}
+          onExit={handleExitBattle}
+          onOpenScoreboard={() => setScoreboardOpen(true)}
+          onRestart={(diff) => handleLaunchBattle(battleState.planetId, diff)}
+          onFireHold={(active) => canvasRef.current?.setBattleFiring(active)}
+          onVirtualInput={handleVirtualInput}
+        />
+      )}
+
+      <SectorModal
         lang={lang}
-        autoPlay={autoPlay}
-        onToggleAutoPlay={handleToggleAutoPlay}
-        activeChapter={activeChapter}
-        telemetry={telemetry}
-        onJumpChapter={handleJumpChapter}
-        onSkipToDossier={handleSkipToDossier}
-        onFocusBody={handleFocusBody}
-        onSelectSector={(id) => setActiveModal(id)}
-        onVirtualInput={handleVirtualInput}
+        sectorId={activeModal}
+        onClose={() => setActiveModal(null)}
+        onLaunchBattle={handleLaunchBattle}
       />
 
-      <SectorModal lang={lang} sectorId={activeModal} onClose={() => setActiveModal(null)} />
+      <ScoreboardModal
+        open={scoreboardOpen}
+        pendingBattle={pendingScore}
+        onClose={() => setScoreboardOpen(false)}
+        onClearPending={() => setPendingScore(null)}
+      />
     </div>
   );
 }

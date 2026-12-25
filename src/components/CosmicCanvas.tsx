@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, forwardRef } from "react";
 import {
   CosmicEngine,
   type CameraMode,
@@ -6,8 +6,17 @@ import {
   type ProjectedLabel,
   type VirtualFlightInput,
 } from "../engine/cosmicEngine.ts";
+import type { BattleState, Difficulty } from "../engine/battleEngine.ts";
 import type { SectorId } from "../data/profile.ts";
 import { TRANSLATIONS, type LangCode } from "../data/i18n.ts";
+
+export interface CosmicCanvasHandle {
+  startPlanetBattle: (planetId: Exclude<SectorId, "core">, difficulty: Difficulty) => void;
+  skipCutscene: () => void;
+  exitBattle: () => void;
+  setBattleFiring: (active: boolean) => void;
+  setAudioMuted: (muted: boolean) => void;
+}
 
 interface CosmicCanvasProps {
   mode: CameraMode;
@@ -21,129 +30,150 @@ interface CosmicCanvasProps {
   virtualInput: VirtualFlightInput;
   onSelectSector: (sectorId: SectorId) => void;
   onTelemetry?: (telemetry: PilotTelemetry) => void;
+  onBattleState?: (state: BattleState) => void;
   onReady?: () => void;
 }
 
-export function CosmicCanvas({
-  mode,
-  lang,
-  autoPlay,
-  activeChapter,
-  scrollProgress,
-  theme,
-  focusedBody,
-  focusTrigger,
-  virtualInput,
-  onSelectSector,
-  onTelemetry,
-  onReady,
-}: CosmicCanvasProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const engineRef = useRef<CosmicEngine | null>(null);
-  const [labels, setLabels] = useState<ProjectedLabel[]>([]);
-  const [hoveredId, setHoveredId] = useState<SectorId | null>(null);
+export const CosmicCanvas = forwardRef<CosmicCanvasHandle, CosmicCanvasProps>(
+  function CosmicCanvas(
+    {
+      mode,
+      lang,
+      autoPlay,
+      activeChapter,
+      scrollProgress,
+      theme,
+      focusedBody,
+      focusTrigger,
+      virtualInput,
+      onSelectSector,
+      onTelemetry,
+      onBattleState,
+      onReady,
+    },
+    ref
+  ) {
+    const containerRef = useRef<HTMLDivElement>(null);
+    const engineRef = useRef<CosmicEngine | null>(null);
+    const [labels, setLabels] = useState<ProjectedLabel[]>([]);
+    const [hoveredId, setHoveredId] = useState<SectorId | null>(null);
 
-  const selectCbRef = useRef(onSelectSector);
-  const telemetryCbRef = useRef(onTelemetry);
-  const readyCbRef = useRef(onReady);
-  selectCbRef.current = onSelectSector;
-  telemetryCbRef.current = onTelemetry;
-  readyCbRef.current = onReady;
+    const selectCbRef = useRef(onSelectSector);
+    const telemetryCbRef = useRef(onTelemetry);
+    const battleCbRef = useRef(onBattleState);
+    const readyCbRef = useRef(onReady);
+    selectCbRef.current = onSelectSector;
+    telemetryCbRef.current = onTelemetry;
+    battleCbRef.current = onBattleState;
+    readyCbRef.current = onReady;
 
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
+    useImperativeHandle(ref, () => ({
+      startPlanetBattle: (planetId, difficulty) =>
+        engineRef.current?.startPlanetBattle(planetId, difficulty),
+      skipCutscene: () => engineRef.current?.skipCutscene(),
+      exitBattle: () => engineRef.current?.exitBattle(),
+      setBattleFiring: (active) => engineRef.current?.setBattleFiring(active),
+      setAudioMuted: (muted) => engineRef.current?.setAudioMuted(muted),
+    }));
 
-    const engine = new CosmicEngine(el, {
-      onSelectSector: (sectorId) => selectCbRef.current(sectorId),
-      onHoverBody: (sectorId) => setHoveredId(sectorId),
-      onProjectedLabels: (projected) => setLabels(projected),
-      onTelemetry: (t) => telemetryCbRef.current?.(t),
-    });
-    engineRef.current = engine;
-    readyCbRef.current?.();
+    useEffect(() => {
+      const el = containerRef.current;
+      if (!el) return;
 
-    return () => {
-      engine.dispose();
-      engineRef.current = null;
-    };
-  }, []);
+      const engine = new CosmicEngine(el, {
+        onSelectSector: (sectorId) => selectCbRef.current(sectorId),
+        onHoverBody: (sectorId) => setHoveredId(sectorId),
+        onProjectedLabels: (projected) => setLabels(projected),
+        onTelemetry: (t) => telemetryCbRef.current?.(t),
+        onBattleState: (s) => battleCbRef.current?.(s),
+      });
+      engineRef.current = engine;
+      readyCbRef.current?.();
 
-  useEffect(() => {
-    engineRef.current?.setMode(mode);
-  }, [mode]);
+      return () => {
+        engine.dispose();
+        engineRef.current = null;
+      };
+    }, []);
 
-  useEffect(() => {
-    engineRef.current?.setScrollProgress(scrollProgress);
-  }, [scrollProgress]);
+    useEffect(() => {
+      if (mode !== "battle") {
+        engineRef.current?.setMode(mode);
+      }
+    }, [mode]);
 
-  useEffect(() => {
-    engineRef.current?.setTheme(theme);
-  }, [theme]);
+    useEffect(() => {
+      engineRef.current?.setScrollProgress(scrollProgress);
+    }, [scrollProgress]);
 
-  useEffect(() => {
-    engineRef.current?.setVirtualInput(virtualInput);
-  }, [virtualInput]);
+    useEffect(() => {
+      engineRef.current?.setTheme(theme);
+    }, [theme]);
 
-  useEffect(() => {
-    engineRef.current?.setAutoPlay(autoPlay, activeChapter);
-  }, [autoPlay, activeChapter]);
+    useEffect(() => {
+      engineRef.current?.setVirtualInput(virtualInput);
+    }, [virtualInput]);
 
-  useEffect(() => {
-    if (focusedBody) {
-      engineRef.current?.focusBody(focusedBody);
-    }
-  }, [focusedBody, focusTrigger]);
+    useEffect(() => {
+      engineRef.current?.setAutoPlay(autoPlay, activeChapter);
+    }, [autoPlay, activeChapter]);
 
-  const showLabels = mode === "orbit" || mode === "pilot";
-  const t = TRANSLATIONS[lang];
+    useEffect(() => {
+      if (focusedBody) {
+        engineRef.current?.focusBody(focusedBody);
+      }
+    }, [focusedBody, focusTrigger]);
 
-  return (
-    <div
-      className={`fixed inset-0 w-screen h-dvh z-0 overflow-hidden ${
-        mode !== "story" ? "canvas-interactive" : ""
-      }`}
-    >
-      <div ref={containerRef} className="w-full h-full" />
+    const showLabels = mode === "orbit" || mode === "pilot";
+    const t = TRANSLATIONS[lang];
 
-      {/* Projected 3D planet pills in Orbit / Pilot modes (and hover pill in all modes) */}
-      <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
-        {labels.map((lbl) => {
-          if (!lbl.visible) return null;
-          const isHovered = hoveredId === lbl.id;
-          if (!showLabels && !isHovered) return null;
+    return (
+      <div
+        className={`fixed inset-0 w-screen h-dvh z-0 overflow-hidden ${
+          mode !== "story" ? "canvas-interactive" : ""
+        }`}
+      >
+        <div ref={containerRef} className="w-full h-full" />
 
-          return (
-            <button
-              key={lbl.id}
-              type="button"
-              onClick={() => onSelectSector(lbl.id)}
-              style={{
-                transform: `translate(-50%, -100%) translate(${lbl.x}px, ${lbl.y}px)`,
-                borderColor: isHovered
-                  ? lbl.accentHex
-                  : theme === "dark"
-                    ? "rgba(255,255,255,0.2)"
-                    : "rgba(15,23,42,0.2)",
-              }}
-              className={`pointer-events-auto absolute top-0 left-0 px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-mono tracking-wide backdrop-blur-md border transition-colors whitespace-nowrap shadow-lg cursor-pointer ${
-                theme === "dark"
-                  ? "bg-slate-950/75 text-slate-100 hover:bg-slate-900"
-                  : "bg-white/88 text-slate-900 hover:bg-white"
-              }`}
-            >
-              <span
-                className="inline-block w-1.5 h-1.5 rounded-full mr-1.5 align-middle"
-                style={{ backgroundColor: lbl.accentHex }}
-              />
-              {t.chapters[lbl.id]?.shortLabel ?? lbl.label}
-              {isHovered && (
-                <span className="ml-1.5 opacity-70 hidden sm:inline">· Inspect</span>
-              )}
-            </button>
-          );
-        })}
+        {/* Projected 3D planet pills */}
+        <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+          {labels.map((lbl) => {
+            if (!lbl.visible) return null;
+            const isHovered = hoveredId === lbl.id;
+            if (!showLabels && !isHovered) return null;
+
+            return (
+              <button
+                key={lbl.id}
+                type="button"
+                onClick={() => onSelectSector(lbl.id)}
+                style={{
+                  transform: `translate(-50%, -100%) translate(${lbl.x}px, ${lbl.y}px)`,
+                  borderColor: isHovered
+                    ? lbl.accentHex
+                    : theme === "dark"
+                      ? "rgba(255,255,255,0.2)"
+                      : "rgba(15,23,42,0.2)",
+                }}
+                className={`pointer-events-auto absolute top-0 left-0 px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-mono tracking-wide backdrop-blur-md border transition-colors whitespace-nowrap shadow-lg cursor-pointer ${
+                  theme === "dark"
+                    ? "bg-slate-950/75 text-slate-100 hover:bg-slate-900"
+                    : "bg-white/88 text-slate-900 hover:bg-white"
+                }`}
+              >
+                <span
+                  className="inline-block w-1.5 h-1.5 rounded-full mr-1.5 align-middle"
+                  style={{ backgroundColor: lbl.accentHex }}
+                />
+                {t.chapters[lbl.id]?.shortLabel ?? lbl.label}
+                {isHovered && (
+                  <span className="ml-1.5 opacity-70 hidden sm:inline">· Inspect</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
-    </div>
-  );
-}
+    );
+  }
+);

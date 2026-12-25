@@ -30,6 +30,7 @@ import {
   INDUSTRY_CLUSTERS,
 } from "../data/profile.ts";
 import { TRANSLATIONS, type LangCode } from "../data/i18n.ts";
+import { CertGallery3D } from "./CertGallery3D.tsx";
 
 interface HealthInfo {
   runtime: string;
@@ -288,6 +289,9 @@ export function PortfolioDossier({ lang }: { lang: LangCode }) {
             {TOTAL_AISEC_HOURS} {t.dossier.trainingHoursSuffix}
           </div>
         </div>
+
+        {/* Cosmic 3D Interactive Certificate PDF Gallery */}
+        <CertGallery3D verifyLabel={t.dossier.verifyCredential} />
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {AISEC_CERTIFICATES.map((cert) => (

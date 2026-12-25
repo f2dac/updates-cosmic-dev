@@ -14,6 +14,8 @@ import {
   Code2,
   Cpu,
   GraduationCap,
+  Crosshair,
+  Skull,
 } from "lucide-react";
 import {
   PROFILE,
@@ -29,15 +31,19 @@ import {
   type SectorId,
 } from "../data/profile.ts";
 import { TRANSLATIONS, type LangCode } from "../data/i18n.ts";
+import { CertGallery3D } from "./CertGallery3D.tsx";
+import type { Difficulty } from "../engine/battleEngine.ts";
 
 interface SectorModalProps {
   lang: LangCode;
   sectorId: SectorId | null;
   onClose: () => void;
+  onLaunchBattle?: (planetId: Exclude<SectorId, "core">, difficulty: Difficulty) => void;
 }
 
-export function SectorModal({ lang, sectorId, onClose }: SectorModalProps) {
+export function SectorModal({ lang, sectorId, onClose, onLaunchBattle }: SectorModalProps) {
   const [armoryFilter, setArmoryFilter] = useState<string>("all");
+  const [difficulty, setDifficulty] = useState<Difficulty>("medium");
   const t = TRANSLATIONS[lang];
 
   useEffect(() => {
@@ -99,6 +105,56 @@ export function SectorModal({ lang, sectorId, onClose }: SectorModalProps) {
 
         {/* Scrollable body */}
         <div className="p-4 sm:p-6 overflow-y-auto cosmic-scroll space-y-5 sm:space-y-6">
+          {/* Planet Boss Flight Battle Launcher (for all 6 orbiting planets) */}
+          {sectorId !== "core" && onLaunchBattle && meta.bossName && (
+            <div className="rounded-2xl border border-rose-500/35 bg-gradient-to-r from-rose-500/12 via-orange-500/10 to-slate-900/20 p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <Skull className="w-6 h-6 text-rose-400 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono uppercase tracking-widest text-rose-400">
+                    Survival Extra Celestials · Boss Sector
+                  </div>
+                  <div className="font-semibold text-xs sm:text-sm truncate">
+                    {meta.bossName}
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex rounded-full surface-card p-0.5 text-[10px] font-mono">
+                  {(["easy", "medium", "hard"] as const).map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setDifficulty(lvl)}
+                      className={`px-2.5 py-1 rounded-full uppercase cursor-pointer transition-colors ${
+                        difficulty === lvl
+                          ? lvl === "hard"
+                            ? "bg-rose-500 text-white font-bold"
+                            : lvl === "medium"
+                              ? "bg-amber-400 text-slate-950 font-bold"
+                              : "bg-emerald-400 text-slate-950 font-bold"
+                          : "opacity-75 hover:opacity-100"
+                      }`}
+                    >
+                      {lvl}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onLaunchBattle(sectorId, difficulty);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold cursor-pointer shadow-lg"
+                >
+                  <Crosshair className="w-3.5 h-3.5" />
+                  Enter Battle
+                </button>
+              </div>
+            </div>
+          )}
+
           {sectorId === "core" && (
             <>
               <div className="flex flex-col sm:flex-row gap-5 items-center">
@@ -309,6 +365,8 @@ export function SectorModal({ lang, sectorId, onClose }: SectorModalProps) {
                 </div>
               </div>
 
+              <CertGallery3D compact verifyLabel={t.modal.verifyAtAisec} />
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {AISEC_CERTIFICATES.map((cert) => (
                   <div
@@ -452,6 +510,8 @@ export function SectorModal({ lang, sectorId, onClose }: SectorModalProps) {
                   </button>
                 ))}
               </div>
+
+              <CertGallery3D compact verifyLabel={t.modal.verifyAtAisec} />
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {TECH_ARMORY.filter((c) => armoryFilter === "all" || c.id === armoryFilter).map(

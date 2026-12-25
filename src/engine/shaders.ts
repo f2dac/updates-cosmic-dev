@@ -369,3 +369,79 @@ export function createThrusterPlumeShaderMaterial(): THREE.ShaderMaterial {
     `,
   });
 }
+
+/**
+ * Simulated Space-Time Gravitational Well Grid Shader:
+ * Deforms a high-resolution plane downward beneath the Sun and every orbiting planet
+ * (`uWells[i] = vec4(x, y, z, mass)`) plus tidal ripples around the live Starfury (`uShipPos`).
+ */
+export function createSpacetimeGridShaderMaterial(): THREE.ShaderMaterial {
+  const initialWells = Array.from({ length: 7 }, () => new THREE.Vector4(0, 0, 0, 0));
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uWells: { value: initialWells },
+      uShipPos: { value: new THREE.Vector3(0, 0, 22) },
+      uTime: { value: 0 },
+      uLightMode: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      uniform vec4 uWells[7];
+      uniform vec3 uShipPos;
+      uniform float uTime;
+      varying vec2 vGridUv;
+      varying float vDepth;
+      varying float vShipProx;
+
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        float pull = 0.0;
+        for (int i = 0; i < 7; i++) {
+          vec2 d = worldPos.xz - uWells[i].xz;
+          float distSq = dot(d, d);
+          pull += uWells[i].w / (distSq + 36.0);
+        }
+        float shipDist = length(worldPos.xz - uShipPos.xz);
+        float shipWave = sin(shipDist * 0.65 - uTime * 3.8) * exp(-shipDist * 0.085) * 0.45;
+        pull = min(pull, 18.0);
+        worldPos.y -= pull;
+        worldPos.y += shipWave;
+
+        vGridUv = worldPos.xz * 0.28;
+        vDepth = clamp(pull / 10.0, 0.0, 1.0);
+        vShipProx = exp(-shipDist * 0.08);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uLightMode;
+      varying vec2 vGridUv;
+      varying float vDepth;
+      varying float vShipProx;
+
+      void main() {
+        vec2 grid = abs(fract(vGridUv - 0.5) - 0.5) / max(fwidth(vGridUv), vec2(0.001));
+        float line = 1.0 - min(min(grid.x, grid.y), 1.0);
+
+        // Distance vignette from center
+        vec2 radial = vGridUv / 25.0;
+        float fade = smoothstep(1.05, 0.28, length(radial));
+
+        vec3 baseDark = vec3(0.18, 0.36, 0.72);
+        vec3 wellCyan = vec3(0.13, 0.83, 0.93);
+        vec3 wellViolet = vec3(0.65, 0.45, 0.98);
+        vec3 lightSlate = vec3(0.28, 0.36, 0.52);
+
+        vec3 col = mix(baseDark, wellViolet, vDepth);
+        col = mix(col, wellCyan, vShipProx * 0.7 + smoothstep(0.5, 1.0, vDepth) * 0.5);
+        col = mix(col, lightSlate, uLightMode * 0.7);
+
+        float alpha = line * fade * (mix(0.16, 0.24, uLightMode) + vDepth * 0.52 + vShipProx * 0.22);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.78));
+      }
+    `,
+  });
+}
