@@ -10,6 +10,8 @@ import {
   ChevronDown,
   Volume2,
   VolumeX,
+  Maximize,
+  Minimize,
 } from "lucide-react";
 import type { CameraMode } from "../engine/cosmicEngine.ts";
 import { cosmicAudio, type AudioSettings } from "../engine/cosmicAudio.ts";
@@ -45,8 +47,28 @@ export function Navbar({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
   const [audioOpen, setAudioOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const langWrapRef = useRef<HTMLDivElement>(null);
   const audioWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    onFsChange();
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Fullscreen may be blocked by browser policy
+    }
+  };
 
   const t = TRANSLATIONS[lang];
   const currentLangMeta = LANGUAGES.find((l) => l.code === lang) ?? LANGUAGES[1];
@@ -171,6 +193,21 @@ export function Navbar({
             ))}
           </div>
           )}
+
+          {/* Fullscreen Toggle Button */}
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+            title={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+            className="glass-panel w-8 h-8 sm:w-9 sm:h-9 rounded-full hover:border-cyan-500/60 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+          >
+            {isFullscreen ? (
+              <Minimize className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-500 dark:text-cyan-300" />
+            ) : (
+              <Maximize className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-700 dark:text-slate-200" />
+            )}
+          </button>
 
           {/* Language Toggle Button with Nation Flag */}
           <div ref={langWrapRef} className="relative">
