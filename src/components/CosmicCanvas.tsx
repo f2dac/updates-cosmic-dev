@@ -11,7 +11,7 @@ import type { SectorId } from "../data/profile.ts";
 import { TRANSLATIONS, type LangCode } from "../data/i18n.ts";
 
 export interface CosmicCanvasHandle {
-  startPlanetBattle: (planetId: Exclude<SectorId, "core">, difficulty: Difficulty) => void;
+  startPlanetBattle: (planetId: SectorId, difficulty: Difficulty) => void;
   skipCutscene: () => void;
   exitBattle: () => void;
   setBattleFiring: (active: boolean) => void;

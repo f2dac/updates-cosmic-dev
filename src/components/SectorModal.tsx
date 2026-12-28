@@ -16,6 +16,8 @@ import {
   GraduationCap,
   Crosshair,
   Skull,
+  FileText,
+  Image as ImageIcon,
 } from "lucide-react";
 import {
   PROFILE,
@@ -38,7 +40,7 @@ interface SectorModalProps {
   lang: LangCode;
   sectorId: SectorId | null;
   onClose: () => void;
-  onLaunchBattle?: (planetId: Exclude<SectorId, "core">, difficulty: Difficulty) => void;
+  onLaunchBattle?: (planetId: SectorId, difficulty: Difficulty) => void;
 }
 
 export function SectorModal({ lang, sectorId, onClose, onLaunchBattle }: SectorModalProps) {
@@ -105,14 +107,14 @@ export function SectorModal({ lang, sectorId, onClose, onLaunchBattle }: SectorM
 
         {/* Scrollable body */}
         <div className="p-4 sm:p-6 overflow-y-auto cosmic-scroll space-y-5 sm:space-y-6">
-          {/* Planet Boss Flight Battle Launcher (for all 6 orbiting planets) */}
-          {sectorId !== "core" && onLaunchBattle && meta.bossName && (
+          {/* Wormhole Hyper-Warp Surface Boss Battle Launcher (Sun + all 6 planets) */}
+          {onLaunchBattle && meta.bossName && (
             <div className="rounded-2xl border border-rose-500/35 bg-gradient-to-r from-rose-500/12 via-orange-500/10 to-slate-900/20 p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <Skull className="w-6 h-6 text-rose-400 shrink-0" />
                 <div className="min-w-0">
                   <div className="text-[10px] font-mono uppercase tracking-widest text-rose-400">
-                    Survival Extra Celestials · Boss Sector
+                    {sectorId === "core" ? "Star Surface Boss Arena" : "Planet Surface Boss Arena"} · Hyper-Warp
                   </div>
                   <div className="font-semibold text-xs sm:text-sm truncate">
                     {meta.bossName}
@@ -373,8 +375,14 @@ export function SectorModal({ lang, sectorId, onClose, onLaunchBattle }: SectorM
                     key={cert.id}
                     className="surface-card rounded-2xl p-4 flex flex-col justify-between gap-3 hover:border-emerald-500/50 transition-colors"
                   >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="space-y-2.5">
+                      <img
+                        src={cert.imageUrl}
+                        alt={cert.title}
+                        loading="lazy"
+                        className="w-full aspect-[4/3] object-cover rounded-xl border border-slate-900/10 dark:border-white/10 bg-white"
+                      />
+                      <div className="flex items-center justify-between gap-2">
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
                           {cert.badgeLabel}
                         </span>
@@ -383,22 +391,40 @@ export function SectorModal({ lang, sectorId, onClose, onLaunchBattle }: SectorM
                         </span>
                       </div>
                       <h4 className="font-semibold text-sm sm:text-base">{cert.title}</h4>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
                         Completed {cert.completedDate} · {cert.issuer}
                       </p>
-                      <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1 break-all">
+                      <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 break-all">
                         ID: {cert.uuid}
                       </p>
                     </div>
-                    <a
-                      href={cert.verifyUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
-                    >
-                      {t.modal.verifyAtAisec}
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <a
+                        href={cert.pdfUrl}
+                        download
+                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-emerald-600 dark:hover:text-emerald-300"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        PDF
+                      </a>
+                      <a
+                        href={cert.imageUrl}
+                        download
+                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-emerald-600 dark:hover:text-emerald-300"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        Image
+                      </a>
+                      <a
+                        href={cert.verifyUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline ml-auto"
+                      >
+                        {t.modal.verifyAtAisec}
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
                   </div>
                 ))}
               </div>

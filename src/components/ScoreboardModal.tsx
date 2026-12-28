@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Trophy, X, Shield, Save, CheckCircle2 } from "lucide-react";
 import type { BattleState, Difficulty } from "../engine/battleEngine.ts";
+import { cosmicAudio } from "../engine/cosmicAudio.ts";
 
 export interface ScoreEntry {
   id: string;
@@ -146,6 +147,7 @@ export function ScoreboardModal({
     saveLocalScores(next);
     setPilotName("");
     setSavedNotice(true);
+    cosmicAudio.playUiSuccess();
     onClearPending?.();
 
     try {

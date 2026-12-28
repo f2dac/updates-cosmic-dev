@@ -39,6 +39,12 @@ if (existsSync(srcTextures)) {
   await cp(srcTextures, destTextures, { recursive: true });
 }
 
+const srcModels = path.resolve("public/models");
+const destModels = path.resolve(outdir, "models");
+if (existsSync(srcModels)) {
+  await cp(srcModels, destModels, { recursive: true });
+}
+
 await Bun.write(path.resolve(outdir, ".nojekyll"), "");
 
 console.log(`Build succeeded: ${result.outputs.length} output files written to ./dist`);

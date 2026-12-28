@@ -5,15 +5,11 @@ import {
   FastForward,
   Crosshair,
   Menu,
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ChevronsUp,
-  ChevronsDown,
   Play,
   Square,
   Trophy,
 } from "lucide-react";
+import { AltitudeJoystick, VirtualJoystick } from "./VirtualJoystick.tsx";
 import type {
   CameraMode,
   PilotTelemetry,
@@ -35,7 +31,7 @@ interface BottomHudProps {
   onSelectSector: (id: SectorId) => void;
   onVirtualInput: (patch: Partial<VirtualFlightInput>) => void;
   onOpenScoreboard?: () => void;
-  onQuickBattle?: (planetId: Exclude<SectorId, "core">) => void;
+  onQuickBattle?: (planetId: SectorId) => void;
 }
 
 export function BottomHud({
@@ -57,78 +53,13 @@ export function BottomHud({
   const t = TRANSLATIONS[lang];
   const current = COSMIC_BODIES.find((b) => b.id === activeChapter) ?? COSMIC_BODIES[0];
 
-  const bindHold = (field: keyof VirtualFlightInput, value: number) => ({
-    onPointerDown: (e: React.PointerEvent) => {
-      e.preventDefault();
-      onVirtualInput({ [field]: value });
-    },
-    onPointerUp: () => onVirtualInput({ [field]: 0 }),
-    onPointerLeave: () => onVirtualInput({ [field]: 0 }),
-    onPointerCancel: () => onVirtualInput({ [field]: 0 }),
-  });
-
   return (
     <div className="fixed bottom-0 left-0 right-0 z-30 px-2.5 sm:px-6 safe-bottom pointer-events-none">
-      {/* Mobile / Tablet Touch Flight Controls in Pilot Mode */}
+      {/* Mobile / Tablet Analog Twin-Joystick Flight Controls in Pilot Mode */}
       {mode === "pilot" && (
-        <div className="lg:hidden max-w-7xl mx-auto mb-3 flex items-end justify-between gap-2 pointer-events-none">
-          {/* Steering D-Pad */}
-          <div className="pointer-events-auto glass-panel rounded-2xl p-1.5 grid grid-cols-3 gap-1">
-            <div />
-            <button
-              type="button"
-              aria-label="Thrust forward"
-              {...bindHold("forward", 1)}
-              className="w-10 h-10 rounded-xl bg-slate-900/10 dark:bg-white/10 active:bg-cyan-400 active:text-slate-950 flex items-center justify-center cursor-pointer"
-            >
-              <ArrowUp className="w-4 h-4" />
-            </button>
-            <div />
-            <button
-              type="button"
-              aria-label="Turn left"
-              {...bindHold("turn", 1)}
-              className="w-10 h-10 rounded-xl bg-slate-900/10 dark:bg-white/10 active:bg-cyan-400 active:text-slate-950 flex items-center justify-center cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Reverse"
-              {...bindHold("forward", -1)}
-              className="w-10 h-10 rounded-xl bg-slate-900/10 dark:bg-white/10 active:bg-cyan-400 active:text-slate-950 flex items-center justify-center cursor-pointer"
-            >
-              <ArrowDown className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Turn right"
-              {...bindHold("turn", -1)}
-              className="w-10 h-10 rounded-xl bg-slate-900/10 dark:bg-white/10 active:bg-cyan-400 active:text-slate-950 flex items-center justify-center cursor-pointer"
-            >
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Vertical Thrusters */}
-          <div className="pointer-events-auto glass-panel rounded-2xl p-1.5 flex flex-col gap-1">
-            <button
-              type="button"
-              aria-label="Ascend"
-              {...bindHold("vertical", 1)}
-              className="w-10 h-10 rounded-xl bg-slate-900/10 dark:bg-white/10 active:bg-violet-400 active:text-slate-950 flex items-center justify-center cursor-pointer"
-            >
-              <ChevronsUp className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Descend"
-              {...bindHold("vertical", -1)}
-              className="w-10 h-10 rounded-xl bg-slate-900/10 dark:bg-white/10 active:bg-violet-400 active:text-slate-950 flex items-center justify-center cursor-pointer"
-            >
-              <ChevronsDown className="w-4 h-4" />
-            </button>
-          </div>
+        <div className="lg:hidden max-w-7xl mx-auto mb-3 px-0.5 flex items-end justify-between gap-2 pointer-events-none">
+          <VirtualJoystick onInput={onVirtualInput} size={112} label="Flight joystick" />
+          <AltitudeJoystick onInput={onVirtualInput} height={112} width={48} label="Altitude joystick" />
         </div>
       )}
 
@@ -282,10 +213,10 @@ export function BottomHud({
                 <span className="hidden md:inline text-violet-600 dark:text-violet-300 shrink-0">
                   {telemetry.gravityG.toFixed(1)}G · {telemetry.timeDilation.toFixed(2)}×t
                 </span>
-                {onQuickBattle && telemetry.nearestId !== "core" && (
+                {onQuickBattle && (
                   <button
                     type="button"
-                    onClick={() => onQuickBattle(telemetry.nearestId as Exclude<SectorId, "core">)}
+                    onClick={() => onQuickBattle(telemetry.nearestId)}
                     className="inline-flex items-center gap-1 text-rose-400 hover:text-rose-300 font-bold cursor-pointer shrink-0"
                   >
                     <Crosshair className="w-3 h-3" />

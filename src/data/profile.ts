@@ -15,6 +15,7 @@ export interface Certificate {
   trainingHours: number;
   verifyUrl: string;
   pdfUrl: string;
+  imageUrl: string;
   uuid: string;
   category: string;
   badgeLabel: string;
@@ -88,7 +89,7 @@ export interface CosmicBody {
   bossTitle?: string;
   bossColor?: string;
   bossAccent?: string;
-  bossPattern?: "monolith" | "leviathan" | "sentinel" | "vortex" | "titan" | "chronos";
+  bossPattern?: "helios" | "monolith" | "leviathan" | "sentinel" | "vortex" | "titan" | "chronos";
 }
 
 export const PROFILE = {
@@ -156,6 +157,7 @@ export const AISEC_CERTIFICATES: Certificate[] = [
     trainingHours: 2,
     verifyUrl: "https://aisec.university/verify/304089c8-10b2-4fb4-a316-b01468a63d77",
     pdfUrl: "./assets/cert-llm-security-fundamentals.pdf",
+    imageUrl: "./assets/cert-llm-security-fundamentals.jpg",
     uuid: "304089c8-10b2-4fb4-a316-b01468a63d77",
     category: "LLM Security",
     badgeLabel: "LLM SEC",
@@ -168,6 +170,7 @@ export const AISEC_CERTIFICATES: Certificate[] = [
     trainingHours: 2,
     verifyUrl: "https://aisec.university/verify/98ff0fb0-aa3c-4a98-8fa9-73d38c9c7001",
     pdfUrl: "./assets/cert-managing-agentic-employees.pdf",
+    imageUrl: "./assets/cert-managing-agentic-employees.jpg",
     uuid: "98ff0fb0-aa3c-4a98-8fa9-73d38c9c7001",
     category: "Agentic Governance",
     badgeLabel: "AGENTIC",
@@ -180,6 +183,7 @@ export const AISEC_CERTIFICATES: Certificate[] = [
     trainingHours: 1,
     verifyUrl: "https://aisec.university/verify/b3edfd7f-3bc2-4291-926c-fc5850126037",
     pdfUrl: "./assets/cert-zero-touch-api-governance.pdf",
+    imageUrl: "./assets/cert-zero-touch-api-governance.jpg",
     uuid: "b3edfd7f-3bc2-4291-926c-fc5850126037",
     category: "API Governance",
     badgeLabel: "API GOV",
@@ -192,6 +196,7 @@ export const AISEC_CERTIFICATES: Certificate[] = [
     trainingHours: 2,
     verifyUrl: "https://aisec.university/verify/15d439ee-9c74-46d3-8f9c-a16e2620bf2f",
     pdfUrl: "./assets/cert-mcp-security-fundamentals.pdf",
+    imageUrl: "./assets/cert-mcp-security-fundamentals.jpg",
     uuid: "15d439ee-9c74-46d3-8f9c-a16e2620bf2f",
     category: "Protocol Security",
     badgeLabel: "MCP SEC",
@@ -204,6 +209,7 @@ export const AISEC_CERTIFICATES: Certificate[] = [
     trainingHours: 1.5,
     verifyUrl: "https://aisec.university/verify/26fd195f-9a4b-4aa6-bc20-8dbd8c68f003",
     pdfUrl: "./assets/cert-ai-security-for-everyone.pdf",
+    imageUrl: "./assets/cert-ai-security-for-everyone.jpg",
     uuid: "26fd195f-9a4b-4aa6-bc20-8dbd8c68f003",
     category: "AI Literacy",
     badgeLabel: "AI SEC",
@@ -216,6 +222,7 @@ export const AISEC_CERTIFICATES: Certificate[] = [
     trainingHours: 2,
     verifyUrl: "https://aisec.university/verify/ad217721-92f7-4b8f-b76a-836b9807e32b",
     pdfUrl: "./assets/cert-introduction-to-ai-security.pdf",
+    imageUrl: "./assets/cert-introduction-to-ai-security.jpg",
     uuid: "ad217721-92f7-4b8f-b76a-836b9807e32b",
     category: "Foundations",
     badgeLabel: "INTRO SEC",
@@ -727,6 +734,11 @@ export const COSMIC_BODIES: CosmicBody[] = [
     metricBadge: "16+ Years · B.Sc. IT, KMITL",
     align: "center",
     cameraOffset: [0, 3.2, 22],
+    bossName: "HELIOS CORONA EMPEROR",
+    bossTitle: "Sovereign of the Solar Photosphere",
+    bossColor: "#f59e0b",
+    bossAccent: "#fef08a",
+    bossPattern: "helios",
   },
   {
     id: "aurora",

@@ -4,9 +4,13 @@ import { createSolarSystem, type QualityTier, type SolarSystemHandle } from "./s
 import { createStarfury, type StarfuryHandle } from "./starfury.ts";
 import {
   BattleEngine,
+  type BattlePhase,
   type BattleState,
   type Difficulty,
 } from "./battleEngine.ts";
+import { cosmicAudio, type AudioDebugState } from "./cosmicAudio.ts";
+import { SurfaceArena } from "./surfaceArena.ts";
+import { preloadModelsForSector } from "./monsterModels.ts";
 
 export type CameraMode = "story" | "orbit" | "pilot" | "battle";
 
@@ -57,11 +61,19 @@ declare global {
       qualityTier: QualityTier;
       pixelRatio: number;
       shipPos: { x: number; y: number; z: number };
+      shipVel: { x: number; y: number; z: number };
       shipYaw: number;
       shipForward: { x: number; y: number; z: number };
       gravityG: number;
       timeDilation: number;
       minClearance: number;
+      battlePhase: BattlePhase;
+      battleFiring: boolean;
+      surfaceArenaActive: boolean;
+      wormholeProgress: number;
+      bossPhase: 1 | 2;
+      enemyCount: number;
+      audio: AudioDebugState;
     };
   }
 }
@@ -89,6 +101,7 @@ export class CosmicEngine {
   private solarSystem: SolarSystemHandle;
   private starfury: StarfuryHandle;
   private battle: BattleEngine;
+  private surfaceArena: SurfaceArena;
   private callbacks: CosmicEngineCallbacks;
 
   private qualityTier: QualityTier;
@@ -137,8 +150,10 @@ export class CosmicEngine {
   private currentGravityG = 0;
   private currentTimeDilation = 1;
   private currentMinClearance = 20;
-  private battlePlanetId: Exclude<SectorId, "core"> = "aurora";
+  private battlePlanetId: SectorId = "aurora";
   private battleStartPos = new THREE.Vector3();
+  private preBattleShipPos = new THREE.Vector3();
+  private battleSurfaceSwitched = false;
 
   // Performance & adaptive DPR monitoring
   private fpsFrames = 0;
@@ -202,6 +217,7 @@ export class CosmicEngine {
     this.battle = new BattleEngine(this.scene, (s) => {
       this.callbacks.onBattleState?.(s);
     });
+    this.surfaceArena = new SurfaceArena(this.scene);
 
     this.bindEvents();
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -329,10 +345,12 @@ export class CosmicEngine {
       this.targetPolar = THREE.MathUtils.clamp(this.targetPolar - dy * 0.0058, 0.18, Math.PI - 0.18);
     }
 
-    if (
-      (this.mode === "pilot" || this.mode === "battle") &&
-      (this.isRightDragging || (this.isLeftDragging && (e.shiftKey || e.pointerType === "touch")))
-    ) {
+    const allowInspectDrag =
+      this.isRightDragging ||
+      (this.mode === "pilot" && this.isLeftDragging && (e.shiftKey || e.pointerType === "touch")) ||
+      (this.mode === "battle" && this.isLeftDragging && e.pointerType === "touch");
+
+    if ((this.mode === "pilot" || this.mode === "battle") && allowInspectDrag) {
       this.targetInspectYaw -= dx * 0.008;
       this.targetInspectPitch = THREE.MathUtils.clamp(
         this.targetInspectPitch - dy * 0.006,
@@ -384,12 +402,23 @@ export class CosmicEngine {
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     const code = e.code;
     this.keys.add(code);
-    if (this.mode === "pilot" && code === "Space") {
+    if (
+      this.mode === "battle" &&
+      [
+        "Space",
+        "KeyW",
+        "KeyA",
+        "KeyS",
+        "KeyD",
+        "ArrowUp",
+        "ArrowDown",
+        "ArrowLeft",
+        "ArrowRight",
+      ].includes(code)
+    ) {
       e.preventDefault();
-    }
-    if (this.mode === "battle" && (code === "Space" || code === "KeyF")) {
+    } else if (this.mode === "pilot" && code === "Space") {
       e.preventDefault();
-      this.battle.setFiring(true);
     }
     if (this.mode === "pilot" && code === "KeyR") {
       this.shipPos.set(0, 2.5, 22);
@@ -401,9 +430,13 @@ export class CosmicEngine {
 
   private onKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
-    if (this.mode === "battle" && (e.code === "Space" || e.code === "KeyF")) {
-      this.battle.setFiring(false);
-    }
+  };
+
+  private onWindowBlur = () => {
+    this.keys.clear();
+    this.isLeftDragging = false;
+    this.isRightDragging = false;
+    this.battle.setFiring(false);
   };
 
   private onVisibilityChange = () => {
@@ -422,6 +455,7 @@ export class CosmicEngine {
     dom.addEventListener("contextmenu", this.onContextMenu);
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
+    window.addEventListener("blur", this.onWindowBlur);
     document.addEventListener("visibilitychange", this.onVisibilityChange);
   }
 
@@ -436,11 +470,8 @@ export class CosmicEngine {
 
   public setMode(mode: CameraMode) {
     if (this.mode === mode) return;
-    if (this.mode === "battle" && mode !== "battle") {
-      this.battle.exit();
-      this.camera.fov = 50;
-      this.camera.updateProjectionMatrix();
-    }
+    // Bulletproof Battle Lock: ONLY exitBattle() can leave battle mode
+    if (this.mode === "battle" && mode !== "battle") return;
     this.mode = mode;
     if (mode === "orbit") {
       this.focusedBodyId = null;
@@ -456,30 +487,51 @@ export class CosmicEngine {
     }
   }
 
-  public startPlanetBattle(planetId: Exclude<SectorId, "core">, difficulty: Difficulty) {
+  public startPlanetBattle(planetId: SectorId, difficulty: Difficulty) {
     const body = this.solarSystem.bodies.get(planetId);
     if (!body) return;
+    preloadModelsForSector(planetId);
+    this.preBattleShipPos.copy(this.shipPos);
     this.battlePlanetId = planetId;
+    this.battleSurfaceSwitched = false;
     this.mode = "battle";
     this.battleStartPos.copy(this.shipPos);
-    const bp = body.pivot.position;
-    const entryR = body.config.size * 2.75 + 9;
-    this.shipPos.set(bp.x, bp.y + 1.8, bp.z + entryR);
     this.shipYaw = Math.PI;
     this.shipVel.set(0, 0, 0);
     this.targetInspectYaw = 0;
-    this.targetInspectPitch = 0.22;
-    this.battle.start(planetId, difficulty, bp);
+    this.targetInspectPitch = 0.16;
+    this.solarSystem.root.visible = true;
+    this.surfaceArena.hideAll();
+    this.surfaceArena.prepare(planetId);
+    this.renderer.domElement.style.cursor = "crosshair";
+    this.battle.start(planetId, difficulty);
   }
 
   public skipCutscene() {
     this.battle.skipCutscene();
+    this.surfaceArena.hideWarp();
+    this.solarSystem.root.visible = false;
+    this.surfaceArena.showSurface(this.battlePlanetId);
+    this.battleSurfaceSwitched = true;
+    this.shipPos.set(0, 12, 26);
+    this.shipYaw = Math.PI;
+    this.shipVel.set(0, 0, 0);
+    this.camera.fov = 54;
+    this.camera.updateProjectionMatrix();
   }
 
   public exitBattle() {
     this.battle.exit();
+    this.surfaceArena.hideAll();
+    this.solarSystem.root.visible = true;
+    this.battleSurfaceSwitched = false;
+    this.shipPos.copy(this.preBattleShipPos);
+    this.enforceSafeClearance(this.shipPos, 1.8);
+    this.shipVel.set(0, 0, 0);
     this.camera.fov = 50;
     this.camera.updateProjectionMatrix();
+    this.renderer.domElement.style.cursor = "default";
+    cosmicAudio.setMusicMode("ambient");
     this.mode = "pilot";
   }
 
@@ -658,10 +710,8 @@ export class CosmicEngine {
       (this.keys.has("KeyA") || this.keys.has("ArrowLeft") ? 1 : 0) -
       (this.keys.has("KeyD") || this.keys.has("ArrowRight") ? 1 : 0);
     const keyVert =
-      (this.keys.has("Space") && !isBattle ? 1 : 0) -
-      (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") ? 1 : 0) +
-      (isBattle && this.keys.has("KeyE") ? 1 : 0) -
-      (isBattle && this.keys.has("KeyQ") ? 1 : 0);
+      (this.keys.has("Space") ? 1 : 0) -
+      (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") ? 1 : 0);
 
     const forwardInput = THREE.MathUtils.clamp(keyForward + this.virtualInput.forward, -1, 1);
     const turnInput = THREE.MathUtils.clamp(keyTurn + this.virtualInput.turn, -1, 1);
@@ -672,41 +722,78 @@ export class CosmicEngine {
       Math.abs(turnInput) > 0.01 ||
       Math.abs(vertInput) > 0.01;
 
-    // Handle Planet-Entry Cutscene dive
+    // Handle Wormhole Hyper-Warp Cutscene -> Planet/Star Surface Arena
     if (isBattle) {
       const bState = this.battle.getState();
-      const body = this.solarSystem.bodies.get(this.battlePlanetId)!;
-      const bp = body.pivot.position;
       this.battle.update(
         dt,
         this.elapsed,
-        bp,
         this.shipPos,
         this.shipVel,
-        this.tmpForward.set(Math.sin(this.shipYaw), 0, Math.cos(this.shipYaw))
+        this.tmpForward.set(Math.sin(this.shipYaw), 0, Math.cos(this.shipYaw)),
+        (x, z) => this.surfaceArena.getGroundHeight(x, z, this.elapsed)
       );
 
       if (bState.phase === "cutscene") {
         const p = bState.cutsceneProgress;
-        const ease = p * p * (3 - 2 * p);
-        const startPos = this.battleStartPos.clone().lerp(new THREE.Vector3(bp.x, bp.y + 4, bp.z + 24), 0.3);
-        const endPos = new THREE.Vector3(bp.x, bp.y + 1.4, bp.z + body.config.size * 2.8 + 8);
-        this.shipPos.lerpVectors(startPos, endPos, ease);
-        this.enforceSafeClearance(this.shipPos, 1.5);
-        this.starfury.group.position.copy(this.shipPos);
-        this.starfury.group.lookAt(bp);
-        this.starfury.update(this.elapsed, 1.0, Math.sin(p * Math.PI) * 0.45, 0);
+        const body = this.solarSystem.bodies.get(this.battlePlanetId)!;
+        const bp = body.pivot.position;
 
-        const camPos = this.shipPos.clone().add(new THREE.Vector3(Math.sin(ease * Math.PI) * 4.5, 2.2, 6.2));
-        this.enforceSafeClearance(camPos, 1.8);
-        this.camera.position.lerp(camPos, 0.16);
-        this.camera.lookAt(bp);
+        if (p < 0.72) {
+          this.solarSystem.root.visible = true;
+          this.surfaceArena.hideWarp();
+          const diveT = p / 0.72;
+          const ease = diveT * diveT * (3 - 2 * diveT);
+          const endApproach = new THREE.Vector3(bp.x, bp.y + 2.4, bp.z + body.config.size * 2.2 + 6);
+          this.shipPos.lerpVectors(this.battleStartPos, endApproach, ease);
+          this.enforceSafeClearance(this.shipPos, 1.5);
+          this.starfury.group.position.copy(this.shipPos);
+          this.starfury.group.lookAt(bp);
+          const fwd = new THREE.Vector3().subVectors(bp, this.shipPos).normalize();
+          this.starfury.update(this.elapsed, 1.0, Math.sin(diveT * Math.PI) * 0.4, 0);
+          this.surfaceArena.updateWarp(p, this.elapsed, this.shipPos, fwd);
 
-        const warpFov = 50 + Math.sin(p * Math.PI) * 22;
-        this.camera.fov = warpFov;
-        this.camera.updateProjectionMatrix();
+          // Dramatic hyper-warp FOV surge + relativistic cockpit shake
+          const shake = Math.sin(this.elapsed * 48) * 0.14 * diveT;
+          const camPos = this.shipPos
+            .clone()
+            .addScaledVector(fwd, -5.2)
+            .add(new THREE.Vector3(shake, 1.6 + shake * 0.5, 0));
+          this.camera.position.lerp(camPos, 0.25);
+          this.camera.lookAt(this.shipPos.clone().addScaledVector(fwd, 18));
+          this.camera.fov = THREE.MathUtils.lerp(50, 88, Math.sin(diveT * Math.PI * 0.5));
+          this.camera.updateProjectionMatrix();
+        } else {
+          // Seamless exit onto the Planet / Star Surface Horizon Arena!
+          if (!this.battleSurfaceSwitched) {
+            this.solarSystem.root.visible = false;
+            this.surfaceArena.showSurface(this.battlePlanetId);
+            this.battleSurfaceSwitched = true;
+            this.shipPos.set(0, 12, 26);
+            this.shipYaw = Math.PI;
+            this.shipVel.set(0, 0, 0);
+          }
+          const exitT = (p - 0.72) / 0.28;
+          this.surfaceArena.updateSurface(this.elapsed, dt, this.shipPos);
+          this.starfury.group.position.copy(this.shipPos);
+          this.starfury.group.rotation.set(0, this.shipYaw, 0);
+          this.starfury.update(this.elapsed, 0.85, 0, 0);
+
+          const camGoal = new THREE.Vector3(0, 13.8, 32);
+          this.camera.position.lerp(camGoal, 0.14);
+          this.camera.lookAt(0, 10, -24);
+          this.camera.fov = THREE.MathUtils.lerp(82, 54, exitT);
+          this.camera.updateProjectionMatrix();
+        }
         return;
       }
+
+      if (!this.battleSurfaceSwitched) {
+        this.solarSystem.root.visible = false;
+        this.surfaceArena.showSurface(this.battlePlanetId);
+        this.battleSurfaceSwitched = true;
+      }
+      this.surfaceArena.updateSurface(this.elapsed, dt, this.shipPos);
 
       // Restore crisp combat FOV
       if (Math.abs(this.camera.fov - 54) > 0.1) {
@@ -763,12 +850,22 @@ export class CosmicEngine {
     }
     this.shipPos.addScaledVector(this.shipVel, dt);
 
-    if (this.shipPos.length() > 115) {
-      this.shipPos.setLength(115);
+    if (isBattle) {
+      // Infinite procedural terrain — ZERO horizontal invisible walls!
+      const groundY = this.surfaceArena.getGroundHeight(
+        this.shipPos.x,
+        this.shipPos.z,
+        this.elapsed
+      );
+      this.shipPos.y = THREE.MathUtils.clamp(this.shipPos.y, groundY + 3.8, groundY + 68);
+      this.currentMinClearance = Math.max(0, this.shipPos.y - groundY);
+    } else {
+      if (this.shipPos.length() > 115) {
+        this.shipPos.setLength(115);
+      }
+      // Hard collision-free clearance from all stars and planets!
+      this.currentMinClearance = this.enforceSafeClearance(this.shipPos, 1.35);
     }
-
-    // Hard collision-free clearance from all stars and planets!
-    this.currentMinClearance = this.enforceSafeClearance(this.shipPos, 1.35);
 
     this.starfury.group.position.copy(this.shipPos);
     this.starfury.group.rotation.set(0, this.shipYaw, 0);
@@ -789,7 +886,16 @@ export class CosmicEngine {
       -Math.cos(totalYaw) * Math.cos(this.shipInspectPitch) * camDist
     );
     this.tmpDesiredCam.copy(this.shipPos).add(offset);
-    this.enforceSafeClearance(this.tmpDesiredCam, 1.6);
+    if (isBattle) {
+      const camGroundY = this.surfaceArena.getGroundHeight(
+        this.tmpDesiredCam.x,
+        this.tmpDesiredCam.z,
+        this.elapsed
+      );
+      this.tmpDesiredCam.y = Math.max(camGroundY + 2.2, this.tmpDesiredCam.y);
+    } else {
+      this.enforceSafeClearance(this.tmpDesiredCam, 1.6);
+    }
     this.camera.position.lerp(this.tmpDesiredCam, 0.16);
     this.tmpLook.copy(this.shipPos).addScaledVector(this.tmpForward, isBattle ? 6 : 2.2);
     this.tmpLook.y += 0.22;
@@ -834,6 +940,7 @@ export class CosmicEngine {
 
   private updateHoverAndLabels() {
     if (this.mode === "battle") {
+      this.renderer.domElement.style.cursor = "crosshair";
       this.callbacks.onProjectedLabels([]);
       return;
     }
@@ -916,6 +1023,11 @@ export class CosmicEngine {
           y: Number(this.shipPos.y.toFixed(2)),
           z: Number(this.shipPos.z.toFixed(2)),
         },
+        shipVel: {
+          x: Number(this.shipVel.x.toFixed(2)),
+          y: Number(this.shipVel.y.toFixed(2)),
+          z: Number(this.shipVel.z.toFixed(2)),
+        },
         shipYaw: Number(this.shipYaw.toFixed(3)),
         shipForward: {
           x: Number(this.tmpForward.x.toFixed(3)),
@@ -925,6 +1037,13 @@ export class CosmicEngine {
         gravityG: this.currentGravityG,
         timeDilation: this.currentTimeDilation,
         minClearance: Number(this.currentMinClearance.toFixed(2)),
+        battlePhase: this.battle.getState().phase,
+        battleFiring: this.battle.isFiring(),
+        surfaceArenaActive: this.surfaceArena.isSurfaceActive(),
+        wormholeProgress: Number(this.battle.getState().cutsceneProgress.toFixed(2)),
+        bossPhase: this.battle.getState().bossPhase,
+        enemyCount: this.battle.getEnemyCount(),
+        audio: cosmicAudio.getDebugState(),
       };
     }
   }
@@ -943,12 +1062,16 @@ export class CosmicEngine {
 
     if (this.mode === "story") {
       this.updateStoryCamera();
+      cosmicAudio.updateFlight(0, this.currentGravityG, false);
     } else if (this.mode === "orbit") {
       this.updateOrbitCamera();
+      cosmicAudio.updateFlight(0, this.currentGravityG, false);
     } else if (this.mode === "battle") {
       this.updatePilotOrBattleCamera(dt, true);
+      cosmicAudio.updateFlight(this.shipVel.length() / 26, this.currentGravityG, true);
     } else {
       this.updatePilotOrBattleCamera(dt, false);
+      cosmicAudio.updateFlight(this.shipVel.length() / 24, this.currentGravityG, true);
     }
 
     this.updateHoverAndLabels();
@@ -969,7 +1092,10 @@ export class CosmicEngine {
     dom.removeEventListener("contextmenu", this.onContextMenu);
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
+    window.removeEventListener("blur", this.onWindowBlur);
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    cosmicAudio.updateFlight(0, 0, false);
+    this.surfaceArena.dispose();
     this.battle.dispose();
     this.solarSystem.dispose();
     this.starfury.dispose();

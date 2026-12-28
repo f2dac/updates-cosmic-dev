@@ -15,6 +15,7 @@ import type {
   VirtualFlightInput,
 } from "./engine/cosmicEngine.ts";
 import type { BattleState, Difficulty } from "./engine/battleEngine.ts";
+import { cosmicAudio, type AudioSettings } from "./engine/cosmicAudio.ts";
 import { COSMIC_BODIES, type SectorId } from "./data/profile.ts";
 import { LANGUAGES, TRANSLATIONS, type LangCode } from "./data/i18n.ts";
 
@@ -46,11 +47,45 @@ export default function App() {
   const [battleState, setBattleState] = useState<BattleState | null>(null);
   const [scoreboardOpen, setScoreboardOpen] = useState(false);
   const [pendingScore, setPendingScore] = useState<BattleState | null>(null);
-  const [audioMuted, setAudioMuted] = useState(false);
+  const [audioSettings, setAudioSettings] = useState<AudioSettings>(() =>
+    cosmicAudio.getSettings()
+  );
+
+  // Unlock Web Audio API on first gesture and sync audio settings
+  useEffect(() => {
+    cosmicAudio.attachUnlockListeners();
+    return cosmicAudio.subscribe((s) => setAudioSettings(s));
+  }, []);
+
+  // Global delegated UX/UI micro-interaction sounds
+  useEffect(() => {
+    const onPointerOver = (e: PointerEvent) => {
+      const target = (e.target as HTMLElement | null)?.closest?.(
+        'button, a, [role="button"]'
+      ) as HTMLElement | null;
+      if (!target || target.dataset.sfx === "none") return;
+      if (e.relatedTarget && target.contains(e.relatedTarget as Node)) return;
+      cosmicAudio.playUiHover();
+    };
+    const onClick = (e: MouseEvent) => {
+      const target = (e.target as HTMLElement | null)?.closest?.(
+        'button, a, [role="button"]'
+      ) as HTMLElement | null;
+      if (!target || target.dataset.sfx === "none") return;
+      cosmicAudio.playUiClick();
+    };
+    document.addEventListener("pointerover", onPointerOver, { passive: true });
+    document.addEventListener("click", onClick, { passive: true });
+    return () => {
+      document.removeEventListener("pointerover", onPointerOver);
+      document.removeEventListener("click", onClick);
+    };
+  }, []);
 
   const canvasRef = useRef<CosmicCanvasHandle>(null);
   const storyTrackRef = useRef<HTMLDivElement>(null);
   const lenisRef = useRef<Lenis | null>(null);
+  const battleActiveRef = useRef(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -119,15 +154,13 @@ export default function App() {
     };
   }, [mode]);
 
-  // Pressing WASD outside an input activates 3rd-person Pilot flight
+  // Pressing WASD outside an input activates 3rd-person Pilot flight (never exits Battle!)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (battleActiveRef.current || mode === "pilot" || mode === "battle") return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (
-        mode !== "pilot" &&
-        ["KeyW", "KeyA", "KeyS", "KeyD"].includes(e.code)
-      ) {
+      if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(e.code)) {
         setMode("pilot");
       }
     };
@@ -135,10 +168,9 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [mode]);
 
-  // Persistent Autopilot Storytelling: runs across Story, 360° Orbit, and Pilot perspectives
-  // until the user explicitly presses the Stop button.
+  // Persistent Autopilot Storytelling: pauses during active battle mode
   useEffect(() => {
-    if (!autoPlay) return;
+    if (!autoPlay || mode === "battle") return;
 
     let rafId = 0;
     let lastTime = performance.now();
@@ -182,11 +214,18 @@ export default function App() {
   }, [autoPlay, mode, activeModal]);
 
   const handleToggleAutoPlay = useCallback(() => {
+    cosmicAudio.playUiModeSwitch();
     setAutoPlay((prev) => !prev);
   }, []);
 
   const handleLaunchBattle = useCallback(
-    (planetId: Exclude<SectorId, "core">, difficulty: Difficulty) => {
+    (planetId: SectorId, difficulty: Difficulty) => {
+      battleActiveRef.current = true;
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      setActiveModal(null);
+      setScoreboardOpen(false);
+      cosmicAudio.unlock();
+      cosmicAudio.playUiModeSwitch();
       setMode("battle");
       setPendingScore(null);
       canvasRef.current?.startPlanetBattle(planetId, difficulty);
@@ -195,17 +234,35 @@ export default function App() {
   );
 
   const handleExitBattle = useCallback(() => {
+    battleActiveRef.current = false;
+    cosmicAudio.playUiModeSwitch();
     canvasRef.current?.exitBattle();
     setBattleState(null);
     setMode("pilot");
   }, []);
 
   const handleToggleMute = useCallback(() => {
-    setAudioMuted((prev) => {
-      const next = !prev;
-      canvasRef.current?.setAudioMuted(next);
-      return next;
-    });
+    cosmicAudio.setMuted(!cosmicAudio.getSettings().muted);
+  }, []);
+
+  const handleOpenSector = useCallback((id: SectorId) => {
+    cosmicAudio.playUiModalOpen();
+    setActiveModal(id);
+  }, []);
+
+  const handleCloseSector = useCallback(() => {
+    cosmicAudio.playUiModalClose();
+    setActiveModal(null);
+  }, []);
+
+  const handleOpenScoreboard = useCallback(() => {
+    cosmicAudio.playUiModalOpen();
+    setScoreboardOpen(true);
+  }, []);
+
+  const handleCloseScoreboard = useCallback(() => {
+    cosmicAudio.playUiModalClose();
+    setScoreboardOpen(false);
   }, []);
 
   const handleFocusBody = useCallback((id: SectorId | "center") => {
@@ -264,7 +321,7 @@ export default function App() {
         focusedBody={focusedBody}
         focusTrigger={focusTrigger}
         virtualInput={virtualInput}
-        onSelectSector={(id) => setActiveModal(id)}
+        onSelectSector={handleOpenSector}
         onTelemetry={(t) => setTelemetry(t)}
         onBattleState={(s) => {
           setBattleState(s);
@@ -279,19 +336,27 @@ export default function App() {
         mode={mode}
         theme={theme}
         lang={lang}
+        audioSettings={audioSettings}
+        battleLocked={mode === "battle"}
+        battleSectorName={battleState?.planetName}
         onLangChange={setLang}
         onModeChange={(nextMode) => {
+          if (battleActiveRef.current) return;
+          if (nextMode !== mode) cosmicAudio.playUiModeSwitch();
           setMode(nextMode);
           if (nextMode === "orbit") {
             handleFocusBody("center");
           }
         }}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-        onJumpToSection={handleJumpToSection}
+        onJumpToSection={(target) => {
+          if (battleActiveRef.current) return;
+          handleJumpToSection(target);
+        }}
       />
 
       {/* Compact live chapter banner when Autopilot Storytelling runs in 360° Orbit or Pilot perspective */}
-      {autoPlay && mode !== "story" && (() => {
+      {autoPlay && mode !== "story" && mode !== "battle" && (() => {
         const ct = TRANSLATIONS[lang].chapters[activeChapter];
         const meta = COSMIC_BODIES.find((b) => b.id === activeChapter) ?? COSMIC_BODIES[0];
         return (
@@ -312,7 +377,7 @@ export default function App() {
               </span>
               <button
                 type="button"
-                onClick={() => setActiveModal(activeChapter)}
+                onClick={() => handleOpenSector(activeChapter)}
                 className="text-[10px] sm:text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-900/10 dark:bg-white/15 hover:opacity-80 cursor-pointer shrink-0"
               >
                 {TRANSLATIONS[lang].hero.openBio}
@@ -329,13 +394,18 @@ export default function App() {
               lang={lang}
               autoPlay={autoPlay}
               onToggleAutoPlay={handleToggleAutoPlay}
-              onSelectSector={(id) => setActiveModal(id)}
+              onSelectSector={handleOpenSector}
               onOrbitHere={(id) => {
+                cosmicAudio.playUiModeSwitch();
                 setMode("orbit");
                 handleFocusBody(id);
               }}
-              onStartPilot={() => setMode("pilot")}
+              onStartPilot={() => {
+                cosmicAudio.playUiModeSwitch();
+                setMode("pilot");
+              }}
               onStartOrbit={() => {
+                cosmicAudio.playUiModeSwitch();
                 setMode("orbit");
                 handleFocusBody("center");
               }}
@@ -358,9 +428,9 @@ export default function App() {
           onJumpChapter={handleJumpChapter}
           onSkipToDossier={handleSkipToDossier}
           onFocusBody={handleFocusBody}
-          onSelectSector={(id) => setActiveModal(id)}
+          onSelectSector={handleOpenSector}
           onVirtualInput={handleVirtualInput}
-          onOpenScoreboard={() => setScoreboardOpen(true)}
+          onOpenScoreboard={handleOpenScoreboard}
           onQuickBattle={(planetId) => handleLaunchBattle(planetId, "medium")}
         />
       )}
@@ -368,11 +438,11 @@ export default function App() {
       {mode === "battle" && battleState && (
         <BattleHud
           battle={battleState}
-          muted={audioMuted}
+          muted={audioSettings.muted}
           onToggleMute={handleToggleMute}
           onSkipCutscene={() => canvasRef.current?.skipCutscene()}
           onExit={handleExitBattle}
-          onOpenScoreboard={() => setScoreboardOpen(true)}
+          onOpenScoreboard={handleOpenScoreboard}
           onRestart={(diff) => handleLaunchBattle(battleState.planetId, diff)}
           onFireHold={(active) => canvasRef.current?.setBattleFiring(active)}
           onVirtualInput={handleVirtualInput}
@@ -382,14 +452,14 @@ export default function App() {
       <SectorModal
         lang={lang}
         sectorId={activeModal}
-        onClose={() => setActiveModal(null)}
+        onClose={handleCloseSector}
         onLaunchBattle={handleLaunchBattle}
       />
 
       <ScoreboardModal
         open={scoreboardOpen}
         pendingBattle={pendingScore}
-        onClose={() => setScoreboardOpen(false)}
+        onClose={handleCloseScoreboard}
         onClearPending={() => setPendingScore(null)}
       />
     </div>

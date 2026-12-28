@@ -1,16 +1,32 @@
 import * as THREE from "three";
 import { COSMIC_BODIES, type CosmicBody, type SectorId } from "../data/profile.ts";
+import { cosmicAudio } from "./cosmicAudio.ts";
+import {
+  instantiateEnemyModel,
+  isModelLoaded,
+  preloadModelsForSector,
+  SECTOR_ROSTER,
+  type EnemyArchetype,
+  type ModelKey,
+} from "./monsterModels.ts";
+import { SECTOR_ARENA_INFO } from "./surfaceArena.ts";
 
 export type Difficulty = "easy" | "medium" | "hard";
 export type BattlePhase = "idle" | "cutscene" | "fighting" | "victory" | "gameover";
+export type { EnemyArchetype };
 
 export interface BattleState {
   phase: BattlePhase;
-  planetId: Exclude<SectorId, "core">;
+  planetId: SectorId;
   planetName: string;
+  arenaType: "star" | "planet";
+  arenaBiome: string;
+  arenaWeather: string;
+  enemySquadLabel: string;
   bossName: string;
   bossTitle: string;
   bossAccent: string;
+  bossPhase: 1 | 2;
   difficulty: Difficulty;
   score: number;
   combo: number;
@@ -45,11 +61,11 @@ export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
     label: "EASY · SCOUT AI",
     playerMaxHp: 150,
     enemyHp: 22,
-    enemySpeed: 5.8,
+    enemySpeed: 6.2,
     enemyFireInterval: 1.85,
     leadFactor: 0.1,
     dodgeFactor: 0.08,
-    bossMaxHp: 220,
+    bossMaxHp: 240,
     bossFireInterval: 1.6,
     scoreMultiplier: 1.0,
   },
@@ -57,11 +73,11 @@ export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
     label: "MEDIUM · TACTICAL AI",
     playerMaxHp: 120,
     enemyHp: 34,
-    enemySpeed: 8.6,
+    enemySpeed: 9.0,
     enemyFireInterval: 1.15,
     leadFactor: 0.55,
     dodgeFactor: 0.35,
-    bossMaxHp: 360,
+    bossMaxHp: 390,
     bossFireInterval: 1.05,
     scoreMultiplier: 1.5,
   },
@@ -69,14 +85,27 @@ export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
     label: "HARD · ACE AI",
     playerMaxHp: 100,
     enemyHp: 46,
-    enemySpeed: 12.2,
+    enemySpeed: 12.6,
     enemyFireInterval: 0.72,
     leadFactor: 0.92,
     dodgeFactor: 0.72,
-    bossMaxHp: 520,
+    bossMaxHp: 560,
     bossFireInterval: 0.72,
     scoreMultiplier: 2.2,
   },
+};
+
+const ARCHETYPE_SPECS: Record<
+  EnemyArchetype,
+  { hpMult: number; speedMult: number; height: number; spread: number[]; hitRadius: number; points: number }
+> = {
+  wasp: { hpMult: 0.75, speedMult: 1.35, height: 6.2, spread: [0], hitRadius: 3.4, points: 160 },
+  drone: { hpMult: 1.0, speedMult: 1.0, height: 6.5, spread: [0], hitRadius: 3.6, points: 180 },
+  spider: { hpMult: 1.45, speedMult: 0.8, height: 7.0, spread: [-0.09, 0.09], hitRadius: 3.8, points: 240 },
+  striker: { hpMult: 1.6, speedMult: 0.72, height: 7.4, spread: [-0.12, 0, 0.12], hitRadius: 3.9, points: 280 },
+  snake: { hpMult: 0.9, speedMult: 1.2, height: 6.0, spread: [-0.06, 0.06], hitRadius: 3.3, points: 190 },
+  raptor: { hpMult: 1.25, speedMult: 1.28, height: 6.8, spread: [0], hitRadius: 3.6, points: 220 },
+  seeker: { hpMult: 1.05, speedMult: 1.18, height: 5.8, spread: [-0.08, 0.08], hitRadius: 3.2, points: 210 },
 };
 
 interface LaserBolt {
@@ -89,12 +118,25 @@ interface LaserBolt {
 
 interface EnemyShip {
   mesh: THREE.Group;
+  mixer: THREE.AnimationMixer | null;
+  playAttack: () => void;
+  spinParts: THREE.Object3D[];
+  modelKey: ModelKey;
+  targetSize: number;
+  usingFallback: boolean;
+  archetype: EnemyArchetype | "boss";
   hp: number;
+  maxHp: number;
+  hitRadius: number;
+  speedMult: number;
+  points: number;
   fireCooldown: number;
   phaseOffset: number;
   orbitAngle: number;
+  orbitRadius: number;
   orbitHeight: number;
   isBoss: boolean;
+  phase2Triggered: boolean;
 }
 
 interface BurstParticle {
@@ -113,6 +155,7 @@ export class BattleEngine {
   private playerBoltMat: THREE.MeshBasicMaterial;
   private enemyBoltGeo: THREE.SphereGeometry;
   private enemyBoltMat: THREE.MeshBasicMaterial;
+  private bossBoltMat: THREE.MeshBasicMaterial;
   private particleGeo: THREE.BoxGeometry;
 
   private enemies: EnemyShip[] = [];
@@ -124,16 +167,19 @@ export class BattleEngine {
   private firingHeld = false;
   private comboTimer = 0;
   private waveSpawnTimer = 0;
-  private audioCtx: AudioContext | null = null;
-  private muted = false;
 
   private state: BattleState = {
     phase: "idle",
     planetId: "aurora",
     planetName: "Aurora PCL",
+    arenaType: "planet",
+    arenaBiome: "Crimson Canyon",
+    arenaWeather: "Red Dust Storm",
+    enemySquadLabel: "Dune Raptors & Mars Strikers",
     bossName: "SOLARIS MONOLITH PRIME",
     bossTitle: "Guardian of Mars Command",
     bossAccent: "#f15a29",
+    bossPhase: 1,
     difficulty: "medium",
     score: 0,
     combo: 1,
@@ -144,74 +190,65 @@ export class BattleEngine {
     playerMaxHp: 120,
     bossActive: false,
     bossHp: 0,
-    bossMaxHp: 360,
+    bossMaxHp: 390,
     enemiesRemaining: 0,
     elapsedSec: 0,
     cutsceneProgress: 0,
   };
 
-  private planetCenter = new THREE.Vector3();
   private planetConfig: CosmicBody = COSMIC_BODIES[1];
   private onStateChange: (s: BattleState) => void;
   private lastEmit = 0;
+  private combatHub = new THREE.Vector3(0, 12, -8);
+  private lastShipPos = new THREE.Vector3(0, 12, 26);
+  private lastShipForward = new THREE.Vector3(0, 0, -1);
+  private lastGetGroundHeight?: (x: number, z: number) => number;
 
   constructor(scene: THREE.Scene, onStateChange: (s: BattleState) => void) {
     this.scene = scene;
     this.onStateChange = onStateChange;
     this.scene.add(this.group);
 
-    this.playerBoltGeo = new THREE.CylinderGeometry(0.055, 0.055, 1.35, 6);
+    this.playerBoltGeo = new THREE.CylinderGeometry(0.065, 0.065, 1.55, 6);
     this.playerBoltGeo.rotateX(Math.PI / 2);
     this.playerBoltMat = new THREE.MeshBasicMaterial({
       color: 0x67e8f9,
       blending: THREE.AdditiveBlending,
     });
-    this.enemyBoltGeo = new THREE.SphereGeometry(0.18, 8, 8);
+    this.enemyBoltGeo = new THREE.SphereGeometry(0.24, 8, 8);
     this.enemyBoltMat = new THREE.MeshBasicMaterial({
       color: 0xfb7185,
       blending: THREE.AdditiveBlending,
     });
-    this.particleGeo = new THREE.BoxGeometry(0.22, 0.22, 0.22);
+    this.bossBoltMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      blending: THREE.AdditiveBlending,
+    });
+    this.particleGeo = new THREE.BoxGeometry(0.28, 0.28, 0.28);
     this.disposables.push(
       this.playerBoltGeo,
       this.playerBoltMat,
       this.enemyBoltGeo,
       this.enemyBoltMat,
+      this.bossBoltMat,
       this.particleGeo
     );
   }
 
-  private playTone(freqStart: number, freqEnd: number, duration: number, type: OscillatorType, vol = 0.06) {
-    if (this.muted) return;
-    try {
-      if (!this.audioCtx) {
-        const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (AC) this.audioCtx = new AC();
-      }
-      if (!this.audioCtx) return;
-      const now = this.audioCtx.currentTime;
-      const osc = this.audioCtx.createOscillator();
-      const gain = this.audioCtx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freqStart, now);
-      osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + duration);
-      gain.gain.setValueAtTime(vol, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-      osc.connect(gain);
-      gain.connect(this.audioCtx.destination);
-      osc.start(now);
-      osc.stop(now + duration);
-    } catch {
-      // Audio blocked or unsupported
-    }
-  }
-
   public setMuted(muted: boolean) {
-    this.muted = muted;
+    cosmicAudio.setMuted(muted);
   }
 
   public setFiring(active: boolean) {
     this.firingHeld = active;
+  }
+
+  public isFiring(): boolean {
+    return this.firingHeld;
+  }
+
+  public getEnemyCount(): number {
+    return this.enemies.length;
   }
 
   public getState(): BattleState {
@@ -219,7 +256,10 @@ export class BattleEngine {
   }
 
   private clearEntities() {
-    for (const e of this.enemies) this.group.remove(e.mesh);
+    for (const e of this.enemies) {
+      e.mixer?.stopAllAction();
+      this.group.remove(e.mesh);
+    }
     for (const b of this.bolts) this.group.remove(b.mesh);
     for (const p of this.particles) this.group.remove(p.mesh);
     this.enemies = [];
@@ -228,24 +268,27 @@ export class BattleEngine {
     this.bossRef = null;
   }
 
-  public start(
-    planetId: Exclude<SectorId, "core">,
-    difficulty: Difficulty,
-    planetWorldPos: THREE.Vector3
-  ) {
+  public start(planetId: SectorId, difficulty: Difficulty) {
     this.clearEntities();
-    const body = COSMIC_BODIES.find((b) => b.id === planetId) ?? COSMIC_BODIES[1];
+    preloadModelsForSector(planetId);
+    const body = COSMIC_BODIES.find((b) => b.id === planetId) ?? COSMIC_BODIES[0];
     const cfg = DIFFICULTY_CONFIGS[difficulty];
+    const arenaInfo = SECTOR_ARENA_INFO[planetId];
+    const roster = SECTOR_ROSTER[planetId];
     this.planetConfig = body;
-    this.planetCenter.copy(planetWorldPos);
 
     this.state = {
       phase: "cutscene",
       planetId,
       planetName: body.shortLabel,
+      arenaType: planetId === "core" ? "star" : "planet",
+      arenaBiome: arenaInfo.biome,
+      arenaWeather: arenaInfo.weather,
+      enemySquadLabel: `${roster.monsterLabels[0]} & ${roster.monsterLabels[1]}`,
       bossName: body.bossName ?? "CELESTIAL GUARDIAN",
-      bossTitle: body.bossTitle ?? "Orbital Boss",
+      bossTitle: body.bossTitle ?? "Surface Apex Boss",
       bossAccent: body.bossAccent ?? body.accentHex,
+      bossPhase: 1,
       difficulty,
       score: 0,
       combo: 1,
@@ -265,7 +308,11 @@ export class BattleEngine {
     this.firingHeld = false;
     this.comboTimer = 0;
     this.waveSpawnTimer = 0;
-    this.playTone(180, 720, 0.35, "sawtooth", 0.05);
+    this.combatHub.set(0, 12, -8);
+    this.lastShipPos.set(0, 12, 26);
+    this.lastShipForward.set(0, 0, -1);
+    cosmicAudio.setMusicMode("battle");
+    cosmicAudio.playWarpCutscene();
     this.onStateChange(this.getState());
   }
 
@@ -282,127 +329,139 @@ export class BattleEngine {
     this.clearEntities();
     this.firingHeld = false;
     this.state.phase = "idle";
+    cosmicAudio.setMusicMode("ambient");
     this.onStateChange(this.getState());
   }
 
-  private buildEnemyMesh(isBoss: boolean): THREE.Group {
-    const g = new THREE.Group();
-    const primary = new THREE.Color(this.planetConfig.bossColor ?? this.planetConfig.accentHex);
-    const accent = new THREE.Color(this.planetConfig.bossAccent ?? "#ffffff");
+  private getBossModelKey(): ModelKey {
+    return SECTOR_ROSTER[this.state.planetId].bossModel;
+  }
 
-    if (!isBoss) {
-      const coreGeo = new THREE.OctahedronGeometry(0.58, 0);
-      const coreMat = new THREE.MeshStandardMaterial({
-        color: 0x1e1b4b,
-        emissive: primary,
-        emissiveIntensity: 0.75,
-        metalness: 0.7,
-        roughness: 0.25,
-      });
-      const wingGeo = new THREE.BoxGeometry(1.75, 0.12, 0.45);
-      const wingMat = new THREE.MeshStandardMaterial({
-        color: accent,
-        emissive: primary,
-        emissiveIntensity: 0.45,
-        metalness: 0.8,
-        roughness: 0.2,
-      });
-      g.add(new THREE.Mesh(coreGeo, coreMat), new THREE.Mesh(wingGeo, wingMat));
-      return g;
+  private getBossVolleySpreads(phase: 1 | 2): number[] {
+    const pat = this.planetConfig.bossPattern ?? "monolith";
+    if (pat === "helios" || pat === "titan") {
+      return phase === 2 ? [-0.28, -0.14, 0, 0.14, 0.28] : [-0.2, -0.07, 0.07, 0.2];
     }
-
-    // Unique multi-part 3D Planet Boss
-    const coreGeo = new THREE.IcosahedronGeometry(1.65, 1);
-    const coreMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      emissive: primary,
-      emissiveIntensity: 0.95,
-      metalness: 0.85,
-      roughness: 0.2,
-    });
-    const ringGeo = new THREE.TorusGeometry(2.55, 0.16, 10, 48);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: accent,
-      transparent: true,
-      opacity: 0.88,
-    });
-    const pylonGeo = new THREE.BoxGeometry(0.45, 2.9, 0.45);
-    const pylonMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      emissive: accent,
-      emissiveIntensity: 0.55,
-      metalness: 0.82,
-      roughness: 0.25,
-    });
-
-    const core = new THREE.Mesh(coreGeo, coreMat);
-    const ring1 = new THREE.Mesh(ringGeo, ringMat);
-    ring1.rotation.x = Math.PI / 2;
-    const ring2 = new THREE.Mesh(ringGeo, ringMat);
-    ring2.rotation.y = Math.PI / 3;
-    ring2.scale.setScalar(0.84);
-
-    const pL = new THREE.Mesh(pylonGeo, pylonMat);
-    pL.position.set(-2.35, 0, 0);
-    const pR = new THREE.Mesh(pylonGeo, pylonMat);
-    pR.position.set(2.35, 0, 0);
-
-    g.add(core, ring1, ring2, pL, pR);
-    return g;
+    if (pat === "vortex" || pat === "chronos") {
+      return phase === 2 ? [-0.26, -0.13, 0, 0.13, 0.26] : [-0.18, 0, 0.18];
+    }
+    if (pat === "sentinel") {
+      return phase === 2 ? [-0.24, -0.08, 0.08, 0.24] : [-0.14, 0.14];
+    }
+    return phase === 2 ? [-0.22, -0.11, 0, 0.11, 0.22] : [-0.15, 0, 0.15];
   }
 
   private spawnWave(waveNum: number) {
     const cfg = DIFFICULTY_CONFIGS[this.state.difficulty];
-    const safeR = this.planetConfig.size * 2.55 + 4.5;
+    const primaryHex = this.planetConfig.bossColor ?? this.planetConfig.accentHex;
+    const accentHex = this.planetConfig.bossAccent ?? "#ffffff";
 
-    // Every 2nd wave summons the unique Planet Boss!
+    // Anchor spawns directly ahead of the player's current position & heading
+    const fwd = this.lastShipForward.clone();
+    fwd.y = 0;
+    if (fwd.lengthSq() < 0.001) fwd.set(0, 0, -1);
+    fwd.normalize();
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    const hubCenter = this.lastShipPos.clone().addScaledVector(fwd, 32);
+    this.combatHub.copy(hubCenter);
+
+    // Wave 2 (and every 2nd wave) summons the colossal 3D Celestial Boss directly ahead!
     if (waveNum % 2 === 0 && !this.bossRef) {
-      const mesh = this.buildEnemyMesh(true);
-      const a = Math.random() * Math.PI * 2;
-      mesh.position.set(
-        this.planetCenter.x + Math.cos(a) * safeR,
-        this.planetCenter.y + 1.5,
-        this.planetCenter.z + Math.sin(a) * safeR
+      const modelKey = this.getBossModelKey();
+      const bossSize = 15.5;
+      const model = instantiateEnemyModel(
+        modelKey,
+        bossSize,
+        primaryHex,
+        accentHex,
+        true,
+        this.planetConfig.bossPattern
       );
-      this.group.add(mesh);
-      const bossHp = Math.round(cfg.bossMaxHp * (1 + (waveNum - 2) * 0.22));
+      const bx = hubCenter.x;
+      const bz = hubCenter.z;
+      const bGround = this.lastGetGroundHeight ? this.lastGetGroundHeight(bx, bz) : -4;
+      const by = Math.max(bGround + 14, this.lastShipPos.y + 1.5);
+      model.root.position.set(bx, by, bz);
+      this.group.add(model.root);
+
+      const bossHp = Math.round(cfg.bossMaxHp * (1 + (waveNum - 2) * 0.25));
       const boss: EnemyShip = {
-        mesh,
+        mesh: model.root,
+        mixer: model.mixer,
+        playAttack: model.playAttack,
+        spinParts: model.spinParts,
+        modelKey,
+        targetSize: bossSize,
+        usingFallback: model.isFallback,
+        archetype: "boss",
         hp: bossHp,
+        maxHp: bossHp,
+        hitRadius: 7.2,
+        speedMult: 0.55,
+        points: 1500,
         fireCooldown: cfg.bossFireInterval,
         phaseOffset: Math.random() * Math.PI * 2,
-        orbitAngle: a,
-        orbitHeight: 1.5,
+        orbitAngle: -Math.PI / 2,
+        orbitRadius: 18,
+        orbitHeight: 13.5,
         isBoss: true,
+        phase2Triggered: false,
       };
       this.enemies.push(boss);
       this.bossRef = boss;
       this.state.bossActive = true;
+      this.state.bossPhase = 1;
       this.state.bossHp = bossHp;
       this.state.bossMaxHp = bossHp;
-      this.playTone(120, 65, 0.55, "sawtooth", 0.08);
+      cosmicAudio.setMusicMode("boss");
+      cosmicAudio.playBossAlert();
       return;
     }
 
-    const count = Math.min(8, 3 + waveNum);
+    // Spawn this planet/star's unique monster squad in a bold visible front arc ahead of player!
+    const pool = SECTOR_ROSTER[this.state.planetId].enemies;
+    const count = Math.min(8, 4 + Math.floor(waveNum * 0.8));
     for (let i = 0; i < count; i++) {
-      const mesh = this.buildEnemyMesh(false);
-      const a = (i / count) * Math.PI * 2;
-      const h = (i % 3 - 1) * 1.6;
-      mesh.position.set(
-        this.planetCenter.x + Math.cos(a) * safeR,
-        this.planetCenter.y + h,
-        this.planetCenter.z + Math.sin(a) * safeR
+      const archetype = pool[i % pool.length];
+      const spec = ARCHETYPE_SPECS[archetype];
+      const model = instantiateEnemyModel(
+        archetype,
+        spec.height,
+        primaryHex,
+        accentHex,
+        false
       );
-      this.group.add(mesh);
+      const frac = count > 1 ? i / (count - 1) : 0.5;
+      const lat = THREE.MathUtils.lerp(-20, 20, frac);
+      const depth = (i % 3) * 7.5;
+      const pos = hubCenter.clone().addScaledVector(right, lat).addScaledVector(fwd, depth);
+      const gY = this.lastGetGroundHeight ? this.lastGetGroundHeight(pos.x, pos.z) : -4;
+      const h = Math.max(gY + 8.5, this.lastShipPos.y - 2.0 + (i % 3) * 3.5);
+      model.root.position.set(pos.x, h, pos.z);
+      this.group.add(model.root);
+
+      const hp = Math.round(cfg.enemyHp * spec.hpMult);
       this.enemies.push({
-        mesh,
-        hp: cfg.enemyHp,
-        fireCooldown: 0.7 + Math.random() * cfg.enemyFireInterval,
+        mesh: model.root,
+        mixer: model.mixer,
+        playAttack: model.playAttack,
+        spinParts: model.spinParts,
+        modelKey: archetype,
+        targetSize: spec.height,
+        usingFallback: model.isFallback,
+        archetype,
+        hp,
+        maxHp: hp,
+        hitRadius: spec.hitRadius,
+        speedMult: spec.speedMult,
+        points: spec.points,
+        fireCooldown: 0.75 + Math.random() * cfg.enemyFireInterval,
         phaseOffset: Math.random() * Math.PI * 2,
-        orbitAngle: a,
-        orbitHeight: h,
+        orbitAngle: Math.atan2(pos.z - hubCenter.z, pos.x - hubCenter.x),
+        orbitRadius: 14 + (i % 3) * 6.5,
+        orbitHeight: (i % 3) * 3.2 - 1.5,
         isBoss: false,
+        phase2Triggered: false,
       });
     }
   }
@@ -418,23 +477,22 @@ export class BattleEngine {
       const m = new THREE.Mesh(this.particleGeo, mat);
       m.position.copy(pos);
       const vel = new THREE.Vector3(
-        (Math.random() - 0.5) * 18,
-        (Math.random() - 0.5) * 18,
-        (Math.random() - 0.5) * 18
+        (Math.random() - 0.5) * 24,
+        (Math.random() - 0.5) * 24,
+        (Math.random() - 0.5) * 24
       );
       this.group.add(m);
-      this.particles.push({ mesh: m, vel, life: 0.55, maxLife: 0.55 });
+      this.particles.push({ mesh: m, vel, life: 0.6, maxLife: 0.6 });
     }
   }
 
   public firePlayerLaser(shipPos: THREE.Vector3, shipForward: THREE.Vector3) {
     if (this.state.phase !== "fighting" || this.fireCooldown > 0) return;
-    this.fireCooldown = 0.16;
+    this.fireCooldown = 0.14;
 
-    // Slight magnetic target assist toward nearest enemy inside forward cone
     const aimDir = shipForward.clone().normalize();
     let bestEnemy: EnemyShip | null = null;
-    let bestDot = 0.82;
+    let bestDot = 0.8;
     for (const e of this.enemies) {
       const toE = e.mesh.position.clone().sub(shipPos).normalize();
       const d = toE.dot(aimDir);
@@ -448,37 +506,40 @@ export class BattleEngine {
       : aimDir;
 
     const bolt = new THREE.Mesh(this.playerBoltGeo, this.playerBoltMat);
-    bolt.position.copy(shipPos).addScaledVector(finalDir, 1.2);
+    bolt.position.copy(shipPos).addScaledVector(finalDir, 1.3);
     bolt.lookAt(bolt.position.clone().add(finalDir));
     this.group.add(bolt);
     this.bolts.push({
       mesh: bolt,
-      vel: finalDir.multiplyScalar(58),
+      vel: finalDir.multiplyScalar(72),
       fromPlayer: true,
-      damage: 18,
-      life: 1.8,
+      damage: 20,
+      life: 1.9,
     });
-    this.playTone(980, 260, 0.08, "triangle", 0.045);
+    cosmicAudio.playPlayerLaser();
   }
 
   public update(
     dt: number,
     elapsed: number,
-    planetWorldPos: THREE.Vector3,
     shipPos: THREE.Vector3,
     shipVel: THREE.Vector3,
-    shipForward: THREE.Vector3
+    shipForward: THREE.Vector3,
+    getGroundHeight?: (x: number, z: number) => number
   ) {
     if (this.state.phase === "idle") return;
-    this.planetCenter.copy(planetWorldPos);
+    this.lastShipPos.copy(shipPos);
+    this.lastShipForward.copy(shipForward);
+    this.lastGetGroundHeight = getGroundHeight;
 
     if (this.state.phase === "cutscene") {
-      this.state.cutsceneProgress = Math.min(1, this.state.cutsceneProgress + dt / 2.5);
+      // 3.2s Wormhole Hyper-Warp transition
+      this.state.cutsceneProgress = Math.min(1, this.state.cutsceneProgress + dt / 3.2);
       if (this.state.cutsceneProgress >= 1) {
         this.state.phase = "fighting";
         this.spawnWave(1);
         this.onStateChange(this.getState());
-      } else if (elapsed - this.lastEmit > 0.06) {
+      } else if (elapsed - this.lastEmit > 0.05) {
         this.lastEmit = elapsed;
         this.onStateChange(this.getState());
       }
@@ -486,6 +547,7 @@ export class BattleEngine {
     }
 
     if (this.state.phase !== "fighting") {
+      for (const e of this.enemies) e.mixer?.update(dt);
       this.updateParticles(dt);
       return;
     }
@@ -502,58 +564,118 @@ export class BattleEngine {
       if (this.comboTimer <= 0) this.state.combo = 1;
     }
 
-    // Update enemy bots (Easy / Medium / Hard AI algorithms) & Boss
-    const orbitR = this.planetConfig.size * 2.55 + 4.5;
-    for (const enemy of this.enemies) {
-      enemy.orbitAngle += dt * (enemy.isBoss ? 0.25 : cfg.enemySpeed * 0.045);
-      const weave = Math.sin(elapsed * (enemy.isBoss ? 1.1 : 2.1) + enemy.phaseOffset);
-      const targetPos = new THREE.Vector3(
-        this.planetCenter.x + Math.cos(enemy.orbitAngle) * (orbitR + weave * (enemy.isBoss ? 1.2 : 2.4)),
-        this.planetCenter.y + enemy.orbitHeight + Math.cos(elapsed * 1.4 + enemy.phaseOffset) * 1.8,
-        this.planetCenter.z + Math.sin(enemy.orbitAngle) * (orbitR + weave * (enemy.isBoss ? 1.2 : 2.4))
-      );
+    // Smoothly advance combat hub ahead of the player so monsters & boss pursue across infinite terrain!
+    const desiredHub = shipPos.clone().addScaledVector(shipForward, 26);
+    this.combatHub.lerp(desiredHub, Math.min(1, dt * 1.15));
 
-      // Hard AI evades sideways when player aims straight at it
+    // Update animated 3D monsters & boss orbiting the rolling combat hub
+    const primaryHex = this.planetConfig.bossColor ?? this.planetConfig.accentHex;
+    const accentHex = this.planetConfig.bossAccent ?? "#ffffff";
+    for (const enemy of this.enemies) {
+      // Async GLB hot-swap if fallback mesh was spawned before download finished
+      if (enemy.usingFallback && isModelLoaded(enemy.modelKey)) {
+        const fresh = instantiateEnemyModel(
+          enemy.modelKey,
+          enemy.targetSize,
+          primaryHex,
+          accentHex,
+          enemy.isBoss,
+          enemy.isBoss ? this.planetConfig.bossPattern : undefined
+        );
+        fresh.root.position.copy(enemy.mesh.position);
+        fresh.root.quaternion.copy(enemy.mesh.quaternion);
+        if (enemy.phase2Triggered) {
+          fresh.root.traverse((o) => {
+            if ((o as THREE.Mesh).isMesh) {
+              const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial;
+              if (m?.isMeshStandardMaterial && m.emissive) {
+                m.emissive.set("#f43f5e");
+                m.emissiveIntensity = 0.85;
+              }
+            }
+          });
+        }
+        this.group.remove(enemy.mesh);
+        this.group.add(fresh.root);
+        enemy.mesh = fresh.root;
+        enemy.mixer = fresh.mixer;
+        enemy.playAttack = fresh.playAttack;
+        enemy.spinParts = fresh.spinParts;
+        enemy.usingFallback = false;
+      }
+
+      enemy.mixer?.update(dt);
+      enemy.orbitAngle += dt * (enemy.isBoss ? (enemy.phase2Triggered ? 0.34 : 0.22) : cfg.enemySpeed * 0.045 * enemy.speedMult);
+
+      const weave = Math.sin(elapsed * (enemy.isBoss ? 1.1 : 2.1) + enemy.phaseOffset);
+      const tx =
+        this.combatHub.x +
+        Math.cos(enemy.orbitAngle) * (enemy.orbitRadius + weave * (enemy.isBoss ? 3.5 : 4.2));
+      const tz =
+        this.combatHub.z +
+        Math.sin(enemy.orbitAngle) * (enemy.orbitRadius * 0.65 + weave * (enemy.isBoss ? 2.5 : 3.2));
+      const gY = this.lastGetGroundHeight ? this.lastGetGroundHeight(tx, tz) : -4;
+      let ty =
+        Math.max(gY + (enemy.isBoss ? 11.0 : 5.5), shipPos.y + enemy.orbitHeight) +
+        Math.cos(elapsed * 1.45 + enemy.phaseOffset) * (enemy.isBoss ? 3.2 : 2.6);
+
+      // Evasive maneuvering on Medium/Hard AI
       if (!enemy.isBoss && cfg.dodgeFactor > 0.2) {
         const toEnemy = enemy.mesh.position.clone().sub(shipPos).normalize();
         if (toEnemy.dot(shipForward) > 0.92) {
-          targetPos.y += Math.sin(elapsed * 6.5 + enemy.phaseOffset) * 3.5 * cfg.dodgeFactor;
+          ty += Math.sin(elapsed * 6.5 + enemy.phaseOffset) * 4.5 * cfg.dodgeFactor;
         }
       }
+      const targetPos = new THREE.Vector3(tx, Math.max(gY + 5.5, ty), tz);
 
-      enemy.mesh.position.lerp(targetPos, Math.min(1, dt * (enemy.isBoss ? 2.2 : 3.2)));
-      enemy.mesh.lookAt(shipPos);
-      if (enemy.isBoss) {
-        enemy.mesh.children[1].rotation.z += dt * 1.1;
-        enemy.mesh.children[2].rotation.x += dt * 0.9;
+      enemy.mesh.position.lerp(targetPos, Math.min(1, dt * (enemy.isBoss ? 2.1 : 3.0)));
+      enemy.mesh.lookAt(shipPos.x, enemy.mesh.position.y, shipPos.z);
+
+      // Rotate tactical target ring & bespoke Boss celestial appendages
+      if (enemy.spinParts.length > 0) {
+        enemy.spinParts.forEach((p, idx) => {
+          p.rotation.z += dt * (0.9 + idx * 0.35) * (enemy.isBoss && enemy.phase2Triggered ? 1.8 : 1);
+          p.rotation.y += dt * (0.5 + idx * 0.25) * (enemy.isBoss && enemy.phase2Triggered ? 1.6 : 1);
+        });
       }
 
-      // Predictive aiming & enemy firing
+      // Predictive aiming & volleys
       enemy.fireCooldown -= dt;
       if (enemy.fireCooldown <= 0) {
-        enemy.fireCooldown = enemy.isBoss
-          ? cfg.bossFireInterval
-          : cfg.enemyFireInterval * (0.85 + Math.random() * 0.35);
+        enemy.playAttack();
+        const phase2Mult = enemy.isBoss && enemy.phase2Triggered ? 0.68 : 1.0;
+        enemy.fireCooldown =
+          (enemy.isBoss ? cfg.bossFireInterval : cfg.enemyFireInterval * (0.85 + Math.random() * 0.35)) *
+          phase2Mult;
 
         const dist = enemy.mesh.position.distanceTo(shipPos);
-        const leadTime = (dist / 28) * cfg.leadFactor;
+        const leadTime = (dist / 30) * cfg.leadFactor;
         const predicted = shipPos.clone().addScaledVector(shipVel, leadTime);
-        const dir = predicted.sub(enemy.mesh.position).normalize();
+        const fireOrigin = enemy.mesh.position.clone();
+        fireOrigin.y += enemy.isBoss ? 3.2 : 1.1;
+        const dir = predicted.sub(fireOrigin).normalize();
 
-        const volleys = enemy.isBoss ? [-0.14, 0, 0.14] : [0];
+        const volleys = enemy.isBoss
+          ? this.getBossVolleySpreads(enemy.phase2Triggered ? 2 : 1)
+          : ARCHETYPE_SPECS[enemy.archetype as EnemyArchetype].spread;
+
+        cosmicAudio.playEnemyLaser(enemy.isBoss);
         for (const spread of volleys) {
           const boltDir = dir.clone();
           boltDir.x += spread;
           boltDir.normalize();
-          const bolt = new THREE.Mesh(this.enemyBoltGeo, this.enemyBoltMat);
-          bolt.position.copy(enemy.mesh.position).addScaledVector(boltDir, enemy.isBoss ? 2.1 : 0.9);
+          const bolt = new THREE.Mesh(
+            this.enemyBoltGeo,
+            enemy.isBoss ? this.bossBoltMat : this.enemyBoltMat
+          );
+          bolt.position.copy(fireOrigin).addScaledVector(boltDir, enemy.isBoss ? 3.2 : 1.2);
           this.group.add(bolt);
           this.bolts.push({
             mesh: bolt,
-            vel: boltDir.multiplyScalar(enemy.isBoss ? 26 : 22),
+            vel: boltDir.multiplyScalar(enemy.isBoss ? (enemy.phase2Triggered ? 34 : 28) : 24),
             fromPlayer: false,
-            damage: enemy.isBoss ? 14 : 9,
-            life: 2.6,
+            damage: enemy.isBoss ? (enemy.phase2Triggered ? 16 : 13) : 9,
+            life: 2.9,
           });
         }
       }
@@ -569,51 +691,75 @@ export class BattleEngine {
       if (bolt.fromPlayer) {
         for (let j = this.enemies.length - 1; j >= 0; j--) {
           const enemy = this.enemies[j];
-          const hitRadius = enemy.isBoss ? 2.9 : 1.35;
-          if (bolt.mesh.position.distanceTo(enemy.mesh.position) < hitRadius) {
+          const centerCheck = enemy.mesh.position.clone();
+          centerCheck.y += enemy.isBoss ? 2.6 : 0.8;
+          if (bolt.mesh.position.distanceTo(centerCheck) < enemy.hitRadius) {
             hit = true;
             enemy.hp -= bolt.damage;
-            this.spawnBurst(bolt.mesh.position, enemy.isBoss ? "#fde68a" : "#67e8f9", 5);
+            this.spawnBurst(bolt.mesh.position, enemy.isBoss ? "#fde68a" : "#67e8f9", 6);
             if (enemy.isBoss) {
               this.state.bossHp = Math.max(0, enemy.hp);
+              if (!enemy.phase2Triggered && enemy.hp > 0 && enemy.hp <= enemy.maxHp * 0.5) {
+                enemy.phase2Triggered = true;
+                this.state.bossPhase = 2;
+                cosmicAudio.playBossAlert();
+                this.spawnBurst(centerCheck, "#fb7185", 22);
+                // Crimson overdrive glow on Phase 2
+                enemy.mesh.traverse((o) => {
+                  if ((o as THREE.Mesh).isMesh) {
+                    const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial;
+                    if (m?.isMeshStandardMaterial && m.emissive) {
+                      m.emissive.set("#f43f5e");
+                      m.emissiveIntensity = 0.85;
+                    }
+                  }
+                });
+              }
             }
             if (enemy.hp <= 0) {
               this.spawnBurst(
-                enemy.mesh.position,
+                centerCheck,
                 enemy.isBoss ? "#f97316" : this.state.bossAccent,
-                enemy.isBoss ? 28 : 14
+                enemy.isBoss ? 36 : 16
               );
+              enemy.mixer?.stopAllAction();
               this.group.remove(enemy.mesh);
               this.enemies.splice(j, 1);
-              this.playTone(enemy.isBoss ? 140 : 280, 48, enemy.isBoss ? 0.45 : 0.18, "sawtooth", 0.08);
+              cosmicAudio.playExplosion(enemy.isBoss);
 
               this.state.kills += 1;
               this.state.combo = Math.min(8, this.state.combo + 1);
               this.comboTimer = 4.2;
-              const basePts = enemy.isBoss ? 1000 : 150;
-              this.state.score += Math.round(basePts * this.state.combo * cfg.scoreMultiplier);
+              this.state.score += Math.round(enemy.points * this.state.combo * cfg.scoreMultiplier);
 
               if (enemy.isBoss) {
                 this.bossRef = null;
                 this.state.bossActive = false;
+                this.state.bossPhase = 1;
                 this.state.bossesDefeated += 1;
                 this.state.playerHp = Math.min(this.state.playerMaxHp, this.state.playerHp + 35);
                 this.state.phase = "victory";
+                cosmicAudio.setMusicMode("ambient");
+                cosmicAudio.playVictoryFanfare();
                 this.onStateChange(this.getState());
                 return;
               }
+            } else {
+              cosmicAudio.playHit(enemy.isBoss);
             }
             break;
           }
         }
-      } else if (bolt.mesh.position.distanceTo(shipPos) < 1.1) {
+      } else if (bolt.mesh.position.distanceTo(shipPos) < 1.35) {
         hit = true;
         this.state.playerHp = Math.max(0, this.state.playerHp - bolt.damage);
         this.state.combo = 1;
         this.spawnBurst(shipPos, "#fb7185", 8);
-        this.playTone(160, 70, 0.16, "square", 0.06);
+        cosmicAudio.playPlayerDamage();
         if (this.state.playerHp <= 0) {
           this.state.phase = "gameover";
+          cosmicAudio.setMusicMode("ambient");
+          cosmicAudio.playGameOverSting();
           this.onStateChange(this.getState());
           return;
         }

@@ -445,3 +445,230 @@ export function createSpacetimeGridShaderMaterial(): THREE.ShaderMaterial {
     `,
   });
 }
+
+/**
+ * Relativistic Wormhole Hyper-Warp Tunnel Shader:
+ * Swirling concentric Einstein-Rosen warp rings, cyan/violet/accent plasma streaks,
+ * and white-hot core convergence rushing past the Starfury during planet/star entry.
+ */
+export function createWormholeTunnelShaderMaterial(accentHex: string): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uIntensity: { value: 0 },
+      uAccent: { value: new THREE.Color(accentHex) },
+    },
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform vec3 uAccent;
+      varying vec2 vUv;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+
+      void main() {
+        float angle = vUv.x * 6.2831853;
+        // Twist angle smoothly along tunnel length
+        float swirl = angle + vUv.y * 5.2 - uTime * 2.1;
+
+        // Multi-layer high-velocity plasma streaks
+        float streak1 = pow(max(0.0, sin(swirl * 12.0 + uTime * 6.0)), 4.0);
+        float streak2 = pow(max(0.0, cos(swirl * 23.0 - uTime * 9.5 + vUv.y * 18.0)), 6.0);
+
+        // Concentric warp ring pulses rushing toward camera
+        float rings = pow(0.5 + 0.5 * sin(vUv.y * 42.0 - uTime * 18.0), 6.0);
+
+        // Fine relativistic starlight lines
+        vec2 cell = vec2(floor(vUv.x * 64.0), fract(vUv.y * 6.0 - uTime * 4.5));
+        float spark = step(0.84, hash(vec2(cell.x, floor(vUv.y * 6.0 - uTime * 4.5))));
+        float sparkLen = smoothstep(0.0, 0.2, cell.y) * smoothstep(1.0, 0.35, cell.y);
+
+        // End fade so tunnel blends seamlessly at both ends + hot far core
+        float endFade = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.84, vUv.y);
+        float coreGlow = smoothstep(0.32, 0.0, vUv.y);
+
+        vec3 cyan = vec3(0.14, 0.86, 0.98);
+        vec3 violet = vec3(0.58, 0.36, 0.98);
+        vec3 whiteHot = vec3(0.95, 0.98, 1.0);
+
+        vec3 col = mix(violet, cyan, 0.5 + 0.5 * sin(swirl * 3.0 + uTime));
+        col = mix(col, uAccent, 0.38);
+        col += whiteHot * (streak2 * 0.65 + rings * 0.55 + spark * sparkLen * 0.9 + coreGlow * 0.85);
+
+        float alpha = (streak1 * 0.38 + streak2 * 0.35 + rings * 0.42 + spark * sparkLen * 0.48 + coreGlow * 0.65);
+        alpha *= endFade * clamp(uIntensity, 0.0, 1.0);
+
+        gl_FragColor = vec4(col * (0.95 + uIntensity * 0.5), clamp(alpha, 0.0, 0.96));
+      }
+    `,
+  });
+}
+
+/**
+ * Infinite GPU-Procedural 7-World Surface Arena Terrain Shader:
+ * Evaluates world-space height and analytical finite-difference normals directly
+ * on the GPU so the terrain grid snaps seamlessly under the Starfury forever
+ * with ZERO invisible walls and ZERO CPU geometry rebuilds.
+ *   0 = Sun (photosphere convection & plasma granulation)
+ *   1 = Mars (wind-scoured crimson canyon strata & dusty mesa ridges)
+ *   2 = Earth (specular ocean glint & cyan tectonic seismic grid)
+ *   3 = Neptune (sharp cryo-ice crystal facets & emerald zero-trust veins)
+ *   4 = Venus (bubbling volcanic basalt & glowing molten magma/acid fissures)
+ *   5 = Jupiter (swirling gas-giant storm bands & electric cyan lightning streaks)
+ *   6 = Saturn (golden frosted ice dunes & diagonal Saturnian ring-shadow bands)
+ */
+export function createSurfaceTerrainShaderMaterial(
+  surfaceMap: THREE.Texture,
+  accentHex: string,
+  emissiveHex: string,
+  surfaceStyle: number
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: surfaceMap },
+      uAccent: { value: new THREE.Color(accentHex) },
+      uEmissive: { value: new THREE.Color(emissiveHex) },
+      uTime: { value: 0 },
+      uSurfaceStyle: { value: surfaceStyle },
+      uPlayerPos: { value: new THREE.Vector3(0, 12, 26) },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uSurfaceStyle;
+      varying vec2 vWorldUv;
+      varying vec3 vNormal;
+      varying vec3 vWorldPos;
+      varying float vHeight;
+
+      float terrainHeight(vec2 wp, float style, float t) {
+        if (style < 0.5) {
+          // 0: SUN — undulating solar plasma waves
+          return sin(wp.x * 0.055 + t * 0.65) * cos(wp.y * 0.055 - t * 0.45) * 4.2
+               + sin((wp.x + wp.y) * 0.03 + t * 0.3) * 2.1;
+        } else if (abs(style - 1.0) < 0.5) {
+          // 1: MARS — stepped crimson canyon mesas & terraces
+          float raw = sin(wp.x * 0.045) * cos(wp.y * 0.04) * 7.2 + sin(wp.x * 0.018 + wp.y * 0.02) * 3.8;
+          return floor(raw * 0.65 + 0.5) / 0.65;
+        } else if (abs(style - 2.0) < 0.5) {
+          // 2: EARTH — coastal islands & ocean ridges
+          return sin(wp.x * 0.038) * sin(wp.y * 0.038) * 5.2 + cos(wp.x * 0.085 - wp.y * 0.06) * 2.0;
+        } else if (abs(style - 3.0) < 0.5) {
+          // 3: NEPTUNE — jagged angular cryo-ice canyons
+          return abs(sin(wp.x * 0.072 + wp.y * 0.038)) * 8.4 - 2.8 + sin(wp.y * 0.03) * 2.0;
+        } else if (abs(style - 4.0) < 0.5) {
+          // 4: VENUS — volcanic basalt calderas & lava basins
+          return sin(wp.x * 0.055) * sin(wp.y * 0.048) * 5.8 + cos(wp.x * 0.11 + wp.y * 0.07) * 2.4;
+        } else if (abs(style - 5.0) < 0.5) {
+          // 5: JUPITER — billowing gas-giant storm swells
+          return sin(wp.y * 0.068 + t * 0.25) * 4.8 + cos(wp.x * 0.042) * 3.0;
+        }
+        // 6: SATURN — sweeping golden frosted ice dunes
+        return sin((wp.x + wp.y * 0.6) * 0.06) * 5.4 + cos(wp.x * 0.025 - wp.y * 0.04) * 2.6;
+      }
+
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vec2 wp = worldPos.xz;
+        float h = terrainHeight(wp, uSurfaceStyle, uTime);
+        worldPos.y += h;
+
+        float eps = 1.6;
+        float hX = terrainHeight(wp + vec2(eps, 0.0), uSurfaceStyle, uTime);
+        float hZ = terrainHeight(wp + vec2(0.0, eps), uSurfaceStyle, uTime);
+        vec3 n = normalize(vec3(h - hX, eps, h - hZ));
+
+        vWorldUv = wp * 0.011;
+        vWorldPos = worldPos.xyz;
+        vNormal = n;
+        vHeight = h;
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
+      uniform vec3 uAccent;
+      uniform vec3 uEmissive;
+      uniform float uTime;
+      uniform float uSurfaceStyle;
+      uniform vec3 uPlayerPos;
+      varying vec2 vWorldUv;
+      varying vec3 vNormal;
+      varying vec3 vWorldPos;
+      varying float vHeight;
+
+      void main() {
+        vec2 uv = vWorldUv * (uSurfaceStyle < 0.5 ? 0.9 : 1.15);
+        if (uSurfaceStyle < 0.5) {
+          uv.x += uTime * 0.018;
+          uv.y += sin(uTime * 0.4 + vWorldUv.x * 9.0) * 0.016;
+        } else if (abs(uSurfaceStyle - 5.0) < 0.5) {
+          uv.x += uTime * 0.025 + sin(vWorldUv.y * 12.0) * 0.025;
+        } else if (abs(uSurfaceStyle - 4.0) < 0.5) {
+          uv += vec2(sin(uTime * 0.14 + vWorldUv.y * 6.0), cos(uTime * 0.12 + vWorldUv.x * 6.0)) * 0.008;
+        }
+
+        vec3 tex = texture2D(uMap, uv).rgb;
+        vec3 N = normalize(vNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 L = normalize(vec3(0.42, 0.72, -0.55));
+        float diff = max(dot(N, L), 0.0);
+        float rim = pow(1.0 - max(dot(N, V), 0.0), 2.5);
+        vec3 H = normalize(L + V);
+
+        float dist = length(vWorldPos.xz - uPlayerPos.xz);
+        float fogFactor = smoothstep(75.0, 195.0, dist);
+        vec3 baseCol = tex * mix(0.44, 1.26, diff);
+
+        if (uSurfaceStyle < 0.5) {
+          float pulse = 0.88 + 0.28 * sin(uTime * 2.4 + vHeight * 0.5);
+          float gran = pow(max(0.0, sin(vWorldPos.x * 0.22 + uTime * 1.4) * cos(vWorldPos.z * 0.22 - uTime)), 3.0);
+          baseCol = tex * (1.18 * pulse) + vec3(1.0, 0.58, 0.12) * (smoothstep(1.0, 6.5, vHeight) * 0.55 + gran * 0.35);
+        } else if (abs(uSurfaceStyle - 1.0) < 0.5) {
+          float strata = 0.5 + 0.5 * sin(vHeight * 2.1);
+          baseCol = mix(baseCol, baseCol * vec3(1.22, 0.78, 0.65), strata * 0.45);
+          baseCol += uAccent * rim * 0.28;
+        } else if (abs(uSurfaceStyle - 2.0) < 0.5) {
+          float spec = pow(max(dot(N, H), 0.0), 42.0) * 0.55;
+          vec2 sg = abs(fract(vWorldPos.xz * 0.065) - 0.5);
+          float gridLine = smoothstep(0.46, 0.495, max(sg.x, sg.y));
+          float pulseRing = smoothstep(0.88, 1.0, sin(dist * 0.24 - uTime * 2.2));
+          baseCol += vec3(0.7, 0.95, 1.0) * spec + vec3(0.14, 0.86, 0.98) * (gridLine * 0.14 + pulseRing * 0.32);
+        } else if (abs(uSurfaceStyle - 3.0) < 0.5) {
+          float facet = pow(max(dot(N, H), 0.0), 28.0) * 0.65;
+          float vein = smoothstep(0.78, 0.96, sin(vWorldPos.x * 0.21 + sin(vWorldPos.z * 0.13) * 2.0));
+          baseCol = mix(baseCol, vec3(0.06, 0.25, 0.34), 0.25) + vec3(0.08, 0.92, 0.62) * vein * 0.42 + vec3(0.55, 1.0, 0.92) * facet;
+        } else if (abs(uSurfaceStyle - 4.0) < 0.5) {
+          float magma = smoothstep(0.42, 0.88, sin(vWorldPos.x * 0.18 + uTime * 0.4) * cos(vWorldPos.z * 0.18 - uTime * 0.3) + 0.4);
+          float flicker = 0.78 + 0.22 * sin(uTime * 3.8 + vWorldPos.x * 0.1);
+          baseCol = mix(baseCol * 0.7, vec3(0.98, 0.44, 0.18) * flicker, magma * 0.52) + uAccent * rim * 0.32;
+        } else if (abs(uSurfaceStyle - 5.0) < 0.5) {
+          float band = 0.5 + 0.5 * sin(vWorldPos.z * 0.14 + uTime * 0.8);
+          float arc = smoothstep(0.94, 0.995, sin(vWorldPos.x * 0.35 - uTime * 4.2) * cos(vWorldPos.z * 0.28 + uTime * 2.1));
+          baseCol = mix(baseCol, baseCol * vec3(0.9, 1.08, 1.25), band * 0.38) + vec3(0.32, 0.78, 1.0) * arc * 0.85;
+        } else {
+          float ringShadow = 0.62 + 0.38 * sin((vWorldPos.x * 0.08 + vWorldPos.z * 0.05) + 0.5);
+          float shimmer = pow(max(dot(N, H), 0.0), 34.0) * 0.45;
+          baseCol = baseCol * ringShadow + vec3(0.98, 0.84, 0.52) * shimmer + uAccent * rim * 0.26;
+        }
+
+        vec3 horizonFog = mix(uEmissive * 0.32, uAccent * 0.68, 0.55);
+        vec3 finalCol = mix(baseCol, horizonFog, fogFactor * (uSurfaceStyle < 0.5 ? 0.88 : 0.92));
+
+        gl_FragColor = vec4(finalCol, 1.0);
+      }
+    `,
+  });
+}

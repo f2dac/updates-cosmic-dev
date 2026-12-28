@@ -17,6 +17,8 @@ import {
   Cpu,
   Layers,
   Award,
+  FileText,
+  Image as ImageIcon,
 } from "lucide-react";
 import {
   PROFILE,
@@ -299,7 +301,13 @@ export function PortfolioDossier({ lang }: { lang: LangCode }) {
               key={cert.id}
               className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 hover:border-emerald-500/50 transition-colors"
             >
-              <div className="space-y-2">
+              <div className="space-y-2.5">
+                <img
+                  src={cert.imageUrl}
+                  alt={cert.title}
+                  loading="lazy"
+                  className="w-full aspect-[4/3] object-cover rounded-xl border border-slate-900/10 dark:border-white/10 bg-white"
+                />
                 <div className="flex items-center justify-between gap-2">
                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
                     {cert.badgeLabel}
@@ -313,15 +321,33 @@ export function PortfolioDossier({ lang }: { lang: LangCode }) {
                   {cert.completedDate} · {cert.issuer}
                 </p>
               </div>
-              <a
-                href={cert.verifyUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
-              >
-                {t.dossier.verifyCredential}
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+              <div className="flex flex-wrap items-center gap-3">
+                <a
+                  href={cert.pdfUrl}
+                  download
+                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-emerald-600 dark:hover:text-emerald-300"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  PDF
+                </a>
+                <a
+                  href={cert.imageUrl}
+                  download
+                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-emerald-600 dark:hover:text-emerald-300"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  Image
+                </a>
+                <a
+                  href={cert.verifyUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline ml-auto"
+                >
+                  {t.dossier.verifyCredential}
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
             </div>
           ))}
         </div>

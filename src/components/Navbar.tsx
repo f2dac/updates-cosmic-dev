@@ -1,6 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { Moon, Sun, Compass, BookOpen, Rocket, Menu, X, ChevronDown } from "lucide-react";
+import {
+  Moon,
+  Sun,
+  Compass,
+  BookOpen,
+  Rocket,
+  Menu,
+  X,
+  ChevronDown,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import type { CameraMode } from "../engine/cosmicEngine.ts";
+import { cosmicAudio, type AudioSettings } from "../engine/cosmicAudio.ts";
 import { PROFILE, type SectorId } from "../data/profile.ts";
 import { LANGUAGES, TRANSLATIONS, type LangCode } from "../data/i18n.ts";
 import { FlagIcon } from "./FlagIcon.tsx";
@@ -9,6 +21,9 @@ interface NavbarProps {
   mode: CameraMode;
   theme: "dark" | "light";
   lang: LangCode;
+  audioSettings: AudioSettings;
+  battleLocked?: boolean;
+  battleSectorName?: string;
   onLangChange: (lang: LangCode) => void;
   onModeChange: (mode: CameraMode) => void;
   onToggleTheme: () => void;
@@ -19,6 +34,9 @@ export function Navbar({
   mode,
   theme,
   lang,
+  audioSettings,
+  battleLocked = false,
+  battleSectorName,
   onLangChange,
   onModeChange,
   onToggleTheme,
@@ -26,20 +44,28 @@ export function Navbar({
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
+  const [audioOpen, setAudioOpen] = useState(false);
   const langWrapRef = useRef<HTMLDivElement>(null);
+  const audioWrapRef = useRef<HTMLDivElement>(null);
 
   const t = TRANSLATIONS[lang];
   const currentLangMeta = LANGUAGES.find((l) => l.code === lang) ?? LANGUAGES[1];
 
   useEffect(() => {
-    if (!langOpen) return;
+    if (!langOpen && !audioOpen) return;
     const onDown = (e: MouseEvent) => {
       if (langWrapRef.current && !langWrapRef.current.contains(e.target as Node)) {
         setLangOpen(false);
       }
+      if (audioWrapRef.current && !audioWrapRef.current.contains(e.target as Node)) {
+        setAudioOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setLangOpen(false);
+      if (e.key === "Escape") {
+        setLangOpen(false);
+        setAudioOpen(false);
+      }
     };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
@@ -47,7 +73,7 @@ export function Navbar({
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [langOpen]);
+  }, [langOpen, audioOpen]);
 
   const modeItems: Array<{
     id: CameraMode;
@@ -74,13 +100,17 @@ export function Navbar({
         <button
           type="button"
           aria-label="thecosmic.dev home"
+          disabled={battleLocked}
           onClick={() => {
+            if (battleLocked) return;
             setMobileOpen(false);
             setLangOpen(false);
             onModeChange("story");
             window.scrollTo({ top: 0, behavior: "smooth" });
           }}
-          className="pointer-events-auto glass-panel w-8 h-8 sm:w-auto sm:h-auto sm:px-3.5 sm:py-2 rounded-full flex items-center justify-center sm:gap-2 hover:border-cyan-500/60 transition-colors cursor-pointer shrink-0"
+          className={`pointer-events-auto glass-panel w-8 h-8 sm:w-auto sm:h-auto sm:px-3.5 sm:py-2 rounded-full flex items-center justify-center sm:gap-2 transition-colors shrink-0 ${
+            battleLocked ? "opacity-65 cursor-default" : "hover:border-cyan-500/60 cursor-pointer"
+          }`}
         >
           <span className="w-2.5 h-2.5 sm:w-2 sm:h-2 rounded-full bg-cyan-400 shadow-[0_0_10px_#22d3ee]" />
           <span className="font-mono text-xs font-semibold tracking-wider hidden md:inline">
@@ -89,7 +119,13 @@ export function Navbar({
           </span>
         </button>
 
-        {/* Center 3-way camera mode switcher */}
+        {/* Center 3-way camera mode switcher — locked during active combat */}
+        {battleLocked ? (
+          <div className="pointer-events-auto glass-panel-strong px-3 sm:px-4 py-1.5 rounded-full flex items-center gap-2 border border-rose-500/60 shadow-[0_0_20px_rgba(244,63,94,0.35)] text-[10px] sm:text-xs font-mono font-semibold text-rose-300 tracking-wider whitespace-nowrap">
+            <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
+            <span>COMBAT LOCK{battleSectorName ? ` · ${battleSectorName}` : ""}</span>
+          </div>
+        ) : (
         <nav
           aria-label="3D Experience Mode"
           className="pointer-events-auto glass-panel p-0.5 sm:p-1 rounded-full flex items-center gap-0.5 sm:gap-1 min-w-0"
@@ -101,23 +137,27 @@ export function Navbar({
               <button
                 key={item.id}
                 type="button"
+                aria-label={item.label}
+                title={item.label}
                 onClick={() => onModeChange(item.id)}
-                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full text-[10px] sm:text-xs font-medium transition-all cursor-pointer min-h-[28px] sm:min-h-[32px] whitespace-nowrap ${
+                className={`flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[10px] sm:text-xs font-medium transition-all cursor-pointer min-h-[28px] sm:min-h-[32px] whitespace-nowrap ${
                   active
                     ? "bg-cyan-500 dark:bg-cyan-400 text-white dark:text-slate-950 shadow-[0_0_18px_rgba(34,211,238,0.4)]"
                     : "text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10"
                 }`}
               >
-                <Icon className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">{item.label}</span>
-                <span className="sm:hidden">{item.shortLabel}</span>
+                <span className="hidden min-[440px]:inline sm:hidden">{item.shortLabel}</span>
               </button>
             );
           })}
         </nav>
+        )}
 
         {/* Right controls: desktop nav, language flag toggle, theme toggle, mobile menu */}
         <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0 relative">
+          {!battleLocked && (
           <div className="hidden xl:flex glass-panel p-1 rounded-full items-center gap-0.5 text-xs">
             {navLinks.map((lnk) => (
               <button
@@ -130,6 +170,7 @@ export function Navbar({
               </button>
             ))}
           </div>
+          )}
 
           {/* Language Toggle Button with Nation Flag */}
           <div ref={langWrapRef} className="relative">
@@ -137,14 +178,15 @@ export function Navbar({
               type="button"
               onClick={() => {
                 setMobileOpen(false);
+                setAudioOpen(false);
                 setLangOpen((o) => !o);
               }}
               aria-label="Select language"
               aria-expanded={langOpen}
-              className="glass-panel h-8 sm:h-9 px-2 sm:px-2.5 rounded-full flex items-center gap-1 sm:gap-1.5 hover:border-cyan-500/60 transition-colors cursor-pointer shrink-0"
+              className="glass-panel h-8 sm:h-9 px-1.5 sm:px-2.5 rounded-full flex items-center gap-1 sm:gap-1.5 hover:border-cyan-500/60 transition-colors cursor-pointer shrink-0"
             >
               <FlagIcon code={lang} className="w-[16px] h-[11px] sm:w-[18px] sm:h-[12px]" />
-              <span className="font-mono text-[10px] sm:text-[11px] font-semibold">
+              <span className="font-mono text-[10px] sm:text-[11px] font-semibold hidden min-[440px]:inline">
                 {currentLangMeta.shortLabel}
               </span>
               <ChevronDown
@@ -193,6 +235,105 @@ export function Navbar({
             )}
           </div>
 
+          {/* Audio Settings Popover (BGM / SFX / UI Sounds) */}
+          <div ref={audioWrapRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                cosmicAudio.unlock();
+                setLangOpen(false);
+                setMobileOpen(false);
+                setAudioOpen((o) => !o);
+              }}
+              aria-label="Audio settings"
+              aria-expanded={audioOpen}
+              className="glass-panel w-8 h-8 sm:w-9 sm:h-9 rounded-full hover:border-cyan-500/60 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+            >
+              {audioSettings.muted ? (
+                <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-rose-400" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-500 dark:text-cyan-300" />
+              )}
+            </button>
+
+            {audioOpen && (
+              <div
+                role="dialog"
+                aria-label="Audio controls"
+                className="absolute top-10 sm:top-11 right-0 w-56 glass-panel-strong rounded-2xl p-3 shadow-2xl space-y-2.5 z-50 text-xs"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] uppercase tracking-widest opacity-70">
+                    Space Audio
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => cosmicAudio.setMuted(!audioSettings.muted)}
+                    className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold cursor-pointer ${
+                      audioSettings.muted
+                        ? "bg-rose-500/20 text-rose-400 border border-rose-500/40"
+                        : "bg-cyan-500/20 text-cyan-600 dark:text-cyan-300 border border-cyan-500/40"
+                    }`}
+                  >
+                    {audioSettings.muted ? "MUTED" : "ON"}
+                  </button>
+                </div>
+
+                <label className="block space-y-1">
+                  <div className="flex justify-between font-mono text-[10px] opacity-80">
+                    <span>Master Vol</span>
+                    <span>{Math.round(audioSettings.volume * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={audioSettings.volume}
+                    onChange={(e) => cosmicAudio.setVolume(Number(e.target.value))}
+                    className="w-full accent-cyan-400 cursor-pointer"
+                  />
+                </label>
+
+                <div className="space-y-1 pt-1 border-t border-slate-900/10 dark:border-white/10">
+                  {[
+                    {
+                      label: "Space BGM",
+                      active: audioSettings.bgmEnabled,
+                      toggle: () => cosmicAudio.setBgmEnabled(!audioSettings.bgmEnabled),
+                    },
+                    {
+                      label: "Combat & Engine SFX",
+                      active: audioSettings.sfxEnabled,
+                      toggle: () => cosmicAudio.setSfxEnabled(!audioSettings.sfxEnabled),
+                    },
+                    {
+                      label: "UX / UI Sounds",
+                      active: audioSettings.uiEnabled,
+                      toggle: () => cosmicAudio.setUiEnabled(!audioSettings.uiEnabled),
+                    },
+                  ].map((row) => (
+                    <button
+                      key={row.label}
+                      type="button"
+                      onClick={row.toggle}
+                      className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-slate-900/10 dark:hover:bg-white/10 cursor-pointer"
+                    >
+                      <span className="text-[11px]">{row.label}</span>
+                      <span
+                        className={`font-mono text-[10px] font-semibold ${
+                          row.active ? "text-emerald-500 dark:text-emerald-400" : "opacity-50"
+                        }`}
+                      >
+                        {row.active ? "ON" : "OFF"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={onToggleTheme}
@@ -206,11 +347,13 @@ export function Navbar({
             )}
           </button>
 
-          {/* Mobile/Tablet Quick Menu */}
+          {/* Mobile/Tablet Quick Menu (hidden during combat lock) */}
+          {!battleLocked && (
           <button
             type="button"
             onClick={() => {
               setLangOpen(false);
+              setAudioOpen(false);
               setMobileOpen((o) => !o);
             }}
             aria-label="Open navigation menu"
@@ -223,8 +366,9 @@ export function Navbar({
               <Menu className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             )}
           </button>
+          )}
 
-          {mobileOpen && (
+          {!battleLocked && mobileOpen && (
             <div className="xl:hidden absolute top-10 sm:top-11 right-0 w-44 glass-panel-strong rounded-2xl p-1.5 shadow-2xl space-y-0.5 z-50">
               {navLinks.map((lnk) => (
                 <button

@@ -451,54 +451,34 @@ export function createSolarSystem(
       const shield = new THREE.Mesh(shieldGeo, shieldMat);
       pivot.add(shield);
 
-      // 6 glowing 3D holographic AISEC University certificate plaques orbiting Neptune
+      // 6 glowing 3D holographic AISEC University real certificate plaques orbiting Neptune
       const plaques: THREE.Mesh[] = [];
-      const plaqueGeo = new THREE.BoxGeometry(1.45, 0.98, 0.045);
-      disposables.push(plaqueGeo);
+      const plaqueGeo = new THREE.BoxGeometry(1.56, 1.17, 0.045);
+      const plaqueEdgeMat = new THREE.MeshBasicMaterial({
+        color: 0x10b981,
+        transparent: true,
+        opacity: 0.9,
+      });
+      disposables.push(plaqueGeo, plaqueEdgeMat);
 
       AISEC_CERTIFICATES.forEach((cert) => {
-        const cCanvas = document.createElement("canvas");
-        cCanvas.width = 256;
-        cCanvas.height = 172;
-        const ctx = cCanvas.getContext("2d")!;
-        ctx.fillStyle = "#062c22";
-        ctx.fillRect(0, 0, 256, 172);
-        ctx.strokeStyle = "#10b981";
-        ctx.lineWidth = 6;
-        ctx.strokeRect(8, 8, 240, 156);
-        ctx.fillStyle = "#6ee7b7";
-        ctx.font = "bold 16px monospace";
-        ctx.fillText("AISEC UNIVERSITY", 24, 40);
-        ctx.fillStyle = "#fde68a";
-        ctx.font = "bold 13px sans-serif";
-        ctx.fillText(cert.badgeLabel + " · " + cert.trainingHours + " HRS", 24, 68);
-        ctx.fillStyle = "#f8fafc";
-        ctx.font = "bold 17px sans-serif";
-        const words = cert.title.split(" ");
-        let line = "";
-        let y = 104;
-        for (const w of words) {
-          if ((line + w).length > 18) {
-            ctx.fillText(line.trim(), 24, y);
-            line = w + " ";
-            y += 22;
-          } else {
-            line += w + " ";
-          }
-        }
-        if (line.trim()) ctx.fillText(line.trim(), 24, y);
-
-        const plaqueTex = new THREE.CanvasTexture(cCanvas);
-        plaqueTex.colorSpace = THREE.SRGBColorSpace;
-        const plaqueMat = new THREE.MeshBasicMaterial({
+        const plaqueTex = loadTex(cert.imageUrl, true);
+        const plaqueFaceMat = new THREE.MeshBasicMaterial({
           map: plaqueTex,
           transparent: true,
-          opacity: 0.94,
+          opacity: 0.96,
         });
-        const pm = new THREE.Mesh(plaqueGeo, plaqueMat);
+        const pm = new THREE.Mesh(plaqueGeo, [
+          plaqueEdgeMat,
+          plaqueEdgeMat,
+          plaqueEdgeMat,
+          plaqueEdgeMat,
+          plaqueFaceMat,
+          plaqueFaceMat,
+        ]);
         pivot.add(pm);
         plaques.push(pm);
-        disposables.push(plaqueTex, plaqueMat);
+        disposables.push(plaqueFaceMat);
       });
       disposables.push(shieldGeo, shieldMat);
 

@@ -22,6 +22,9 @@ const assetsRoot = existsSync(path.resolve(staticRoot, "assets"))
 const texturesRoot = existsSync(path.resolve(staticRoot, "textures"))
   ? path.resolve(staticRoot, "textures")
   : path.resolve("public/textures");
+const modelsRoot = existsSync(path.resolve(staticRoot, "models"))
+  ? path.resolve(staticRoot, "models")
+  : path.resolve("public/models");
 
 const port = Number(process.env.PORT ?? 3000);
 
@@ -190,6 +193,19 @@ const app = new Elysia()
     if (!existsSync(filePath)) {
       set.status = 404;
       return { error: "Texture not found" };
+    }
+    set.headers["cache-control"] = "public, max-age=86400";
+    return Bun.file(filePath);
+  })
+  .get("/models/:file", ({ params, set }) => {
+    const safeName = path.basename(params.file);
+    const filePath = path.join(modelsRoot, safeName);
+    if (!existsSync(filePath)) {
+      set.status = 404;
+      return { error: "Model not found" };
+    }
+    if (safeName.toLowerCase().endsWith(".glb")) {
+      set.headers["content-type"] = "model/gltf-binary";
     }
     set.headers["cache-control"] = "public, max-age=86400";
     return Bun.file(filePath);

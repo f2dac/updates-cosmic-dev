@@ -8,12 +8,9 @@ import {
   X,
   Flame,
   FastForward,
-  ArrowUp,
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
   RotateCcw,
 } from "lucide-react";
+import { AltitudeJoystick, VirtualJoystick } from "./VirtualJoystick.tsx";
 import type { BattleState, Difficulty } from "../engine/battleEngine.ts";
 import { DIFFICULTY_CONFIGS } from "../engine/battleEngine.ts";
 import type { VirtualFlightInput } from "../engine/cosmicEngine.ts";
@@ -48,36 +45,39 @@ export function BattleHud({
     ? Math.max(0, Math.min(100, (battle.bossHp / battle.bossMaxHp) * 100))
     : 0;
 
-  const bindHold = (field: keyof VirtualFlightInput, value: number) => ({
-    onPointerDown: (e: React.PointerEvent) => {
-      e.preventDefault();
-      onVirtualInput({ [field]: value });
-    },
-    onPointerUp: () => onVirtualInput({ [field]: 0 }),
-    onPointerLeave: () => onVirtualInput({ [field]: 0 }),
-    onPointerCancel: () => onVirtualInput({ [field]: 0 }),
-  });
-
-  // 1. Planet-Entry Cutscene Letterbox Overlay
+  // 1. Wormhole Hyper-Warp Cutscene Letterbox Overlay
   if (battle.phase === "cutscene") {
+    const exitFlash =
+      battle.cutsceneProgress > 0.72
+        ? Math.max(0, Math.sin(((battle.cutsceneProgress - 0.72) / 0.28) * Math.PI))
+        : 0;
     return (
       <div className="fixed inset-0 z-40 pointer-events-none flex flex-col justify-between">
-        <div className="bg-black/92 h-[14vh] sm:h-[16vh] w-full flex items-end justify-between px-4 sm:px-8 pb-3">
-          <div className="font-mono text-[10px] sm:text-xs tracking-[0.26em] text-cyan-400 uppercase">
-            ENTERING ORBITAL SECTOR · {DIFFICULTY_CONFIGS[battle.difficulty].label}
+        {exitFlash > 0.02 && (
+          <div
+            className="fixed inset-0 bg-gradient-to-b from-cyan-100 via-white to-cyan-200 pointer-events-none"
+            style={{ opacity: exitFlash * 0.78 }}
+          />
+        )}
+        <div className="relative z-10 bg-black/90 h-[14vh] sm:h-[16vh] w-full flex items-end justify-between px-4 sm:px-8 pb-3">
+          <div className="font-mono text-[10px] sm:text-xs tracking-[0.22em] text-cyan-400 uppercase truncate">
+            WORMHOLE HYPER-WARP · {battle.arenaBiome} · {DIFFICULTY_CONFIGS[battle.difficulty].label}
           </div>
           <button
             type="button"
-            onClick={onSkipCutscene}
-            className="pointer-events-auto glass-panel px-3 py-1 rounded-full text-[11px] font-mono text-white inline-flex items-center gap-1 hover:border-cyan-400 cursor-pointer"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onSkipCutscene();
+            }}
+            className="pointer-events-auto glass-panel px-3 py-1 rounded-full text-[11px] font-mono text-white inline-flex items-center gap-1 hover:border-cyan-400 cursor-pointer shrink-0"
           >
             Skip Cutscene <FastForward className="w-3 h-3" />
           </button>
         </div>
 
-        <div className="text-center px-4">
-          <p className="font-mono text-xs sm:text-sm tracking-[0.28em] uppercase text-amber-300">
-            ⚠ EXTRA CELESTIALS DETECTED
+        <div className="relative z-10 text-center px-4">
+          <p className="font-mono text-xs sm:text-sm tracking-[0.26em] uppercase text-amber-300">
+            ⚠ {battle.arenaType === "star" ? "SOLAR SURFACE APPROACH" : "PLANET SURFACE APPROACH"} · {battle.arenaWeather}
           </p>
           <h2 className="font-display text-3xl sm:text-6xl text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.85)] mt-1">
             {battle.planetName}
@@ -85,9 +85,12 @@ export function BattleHud({
           <p className="font-mono text-xs sm:text-sm mt-2" style={{ color: battle.bossAccent }}>
             SECTOR BOSS: {battle.bossName}
           </p>
+          <p className="font-mono text-[10px] sm:text-xs text-slate-300/90 mt-1">
+            HOSTILES: {battle.enemySquadLabel}
+          </p>
         </div>
 
-        <div className="bg-black/92 h-[14vh] sm:h-[16vh] w-full flex items-start justify-center pt-4 px-6">
+        <div className="relative z-10 bg-black/90 h-[14vh] sm:h-[16vh] w-full flex items-start justify-center pt-4 px-6">
           <div className="w-full max-w-md space-y-1.5">
             <div className="h-1 bg-white/15 rounded-full overflow-hidden">
               <div
@@ -96,7 +99,7 @@ export function BattleHud({
               />
             </div>
             <p className="text-center font-mono text-[10px] tracking-widest text-slate-400">
-              WEAPONS ONLINE · SPACE / CLICK / FIRE TO ENGAGE
+              WEAPONS ONLINE · WASD + SPACE/SHIFT TO FLY · LEFT CLICK TO FIRE
             </p>
           </div>
         </div>
@@ -139,16 +142,24 @@ export function BattleHud({
             <span>WAVE {battle.wave}</span>
             <span>KILLS {battle.kills}</span>
           </div>
+          <div className="text-[9px] font-mono text-cyan-300/80 truncate">
+            {battle.arenaBiome} · {battle.arenaWeather}
+          </div>
         </div>
 
         {/* Center Boss HP Bar */}
         {battle.bossActive && battle.phase === "fighting" && (
           <div className="pointer-events-auto glass-panel-strong rounded-2xl px-4 py-2 w-full sm:w-80 border border-rose-500/60 shadow-[0_0_24px_rgba(244,63,94,0.35)] order-3 sm:order-2">
-            <div className="flex items-center justify-between text-[10px] sm:text-xs font-mono text-rose-300 font-bold mb-1">
+            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-xs font-mono text-rose-300 font-bold mb-1">
               <span className="inline-flex items-center gap-1 truncate">
                 <Skull className="w-3.5 h-3.5 shrink-0" />
                 {battle.bossName}
               </span>
+              {battle.bossPhase === 2 && (
+                <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9px] animate-pulse shrink-0">
+                  PHASE 2
+                </span>
+              )}
               <span>{Math.round(bossPct)}%</span>
             </div>
             <div className="h-2.5 bg-black/50 rounded-full overflow-hidden">
@@ -173,7 +184,10 @@ export function BattleHud({
 
           <button
             type="button"
-            onClick={onToggleMute}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleMute();
+            }}
             aria-label={muted ? "Unmute sound" : "Mute sound"}
             className="glass-panel-strong w-9 h-9 rounded-full flex items-center justify-center hover:border-cyan-400 cursor-pointer"
           >
@@ -182,7 +196,10 @@ export function BattleHud({
 
           <button
             type="button"
-            onClick={onOpenScoreboard}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenScoreboard();
+            }}
             aria-label="Open scoreboard"
             className="glass-panel-strong w-9 h-9 rounded-full flex items-center justify-center hover:border-amber-400 cursor-pointer"
           >
@@ -191,7 +208,10 @@ export function BattleHud({
 
           <button
             type="button"
-            onClick={onExit}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onExit();
+            }}
             aria-label="Exit battle"
             className="glass-panel-strong w-9 h-9 rounded-full flex items-center justify-center hover:border-rose-400 cursor-pointer"
           >
@@ -200,68 +220,44 @@ export function BattleHud({
         </div>
       </div>
 
-      {/* Bottom Controls: D-Pad + FIRE button */}
+      {/* Bottom Controls: Analog Flight Joystick + Altitude Stick + FIRE button */}
       {battle.phase === "fighting" && (
-        <div className="fixed bottom-14 sm:bottom-16 left-0 right-0 px-3 sm:px-6 flex items-end justify-between pointer-events-none">
-          {/* Touch D-Pad (shown on mobile/tablet) */}
-          <div className="lg:hidden pointer-events-auto glass-panel rounded-2xl p-1.5 grid grid-cols-3 gap-1">
-            <div />
-            <button
-              type="button"
-              aria-label="Thrust forward"
-              {...bindHold("forward", 1)}
-              className="w-10 h-10 rounded-xl bg-white/10 active:bg-cyan-400 active:text-slate-950 flex items-center justify-center"
-            >
-              <ArrowUp className="w-4 h-4" />
-            </button>
-            <div />
-            <button
-              type="button"
-              aria-label="Turn left"
-              {...bindHold("turn", 1)}
-              className="w-10 h-10 rounded-xl bg-white/10 active:bg-cyan-400 active:text-slate-950 flex items-center justify-center"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Reverse"
-              {...bindHold("forward", -1)}
-              className="w-10 h-10 rounded-xl bg-white/10 active:bg-cyan-400 active:text-slate-950 flex items-center justify-center"
-            >
-              <ArrowDown className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Turn right"
-              {...bindHold("turn", -1)}
-              className="w-10 h-10 rounded-xl bg-white/10 active:bg-cyan-400 active:text-slate-950 flex items-center justify-center"
-            >
-              <ArrowRight className="w-4 h-4" />
-            </button>
+        <div className="fixed bottom-4 sm:bottom-8 left-0 right-0 px-3 sm:px-6 safe-bottom flex items-end justify-between pointer-events-none">
+          {/* Left Analog 360° Flight Joystick (shown on mobile/tablet) */}
+          <div className="lg:hidden">
+            <VirtualJoystick onInput={onVirtualInput} size={112} label="Flight joystick" />
           </div>
 
           <div className="hidden lg:block glass-panel rounded-full px-4 py-1.5 text-[11px] font-mono opacity-85">
             <strong className="text-cyan-400">WASD:</strong> Fly ·{" "}
-            <strong className="text-cyan-400">Q/E:</strong> Alt ·{" "}
-            <strong className="text-rose-400">SPACE / F / CLICK:</strong> Fire
+            <strong className="text-cyan-400">SPACE/SHIFT:</strong> Up/Down ·{" "}
+            <strong className="text-rose-400">LEFT CLICK:</strong> Fire ·{" "}
+            <strong className="text-violet-400">RIGHT DRAG:</strong> Look
           </div>
 
-          {/* Big Glowing FIRE Button */}
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              onFireHold(true);
-            }}
-            onPointerUp={() => onFireHold(false)}
-            onPointerLeave={() => onFireHold(false)}
-            onPointerCancel={() => onFireHold(false)}
-            className="pointer-events-auto w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-gradient-to-br from-rose-500 to-orange-500 text-white font-mono font-bold text-xs sm:text-sm shadow-[0_0_28px_rgba(244,63,94,0.65)] active:scale-95 transition-transform flex flex-col items-center justify-center gap-0.5 border-2 border-white/40 cursor-pointer"
-          >
-            <Flame className="w-5 h-5" />
-            FIRE
-          </button>
+          {/* Right cluster: mobile analog altitude joystick + big glowing FIRE button */}
+          <div className="pointer-events-auto flex items-end gap-2.5">
+            <div className="lg:hidden">
+              <AltitudeJoystick onInput={onVirtualInput} height={108} width={46} label="Altitude joystick" />
+            </div>
+
+            <button
+              type="button"
+              data-sfx="none"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onFireHold(true);
+              }}
+              onPointerUp={() => onFireHold(false)}
+              onPointerLeave={() => onFireHold(false)}
+              onPointerCancel={() => onFireHold(false)}
+              className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-gradient-to-br from-rose-500 to-orange-500 text-white font-mono font-bold text-xs sm:text-sm shadow-[0_0_28px_rgba(244,63,94,0.65)] active:scale-95 transition-transform flex flex-col items-center justify-center gap-0.5 border-2 border-white/40 cursor-pointer select-none touch-none"
+            >
+              <Flame className="w-5 h-5" />
+              FIRE
+            </button>
+          </div>
         </div>
       )}
 

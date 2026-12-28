@@ -7,13 +7,14 @@ import {
   Download,
   ShieldCheck,
   X,
-  Award,
+  Image as ImageIcon,
+  Maximize2,
 } from "lucide-react";
 import {
   AISEC_CERTIFICATES,
-  PROFILE,
   type Certificate,
 } from "../data/profile.ts";
+import { cosmicAudio } from "../engine/cosmicAudio.ts";
 
 interface CertGallery3DProps {
   compact?: boolean;
@@ -25,20 +26,26 @@ export function CertGallery3D({
   verifyLabel = "Verify at aisec.university",
 }: CertGallery3DProps) {
   const [activeIndex, setActiveIndex] = useState(0);
-  const [viewingPdf, setViewingPdf] = useState<Certificate | null>(null);
+  const [viewingCert, setViewingCert] = useState<Certificate | null>(null);
   const count = AISEC_CERTIFICATES.length;
 
-  const prev = () => setActiveIndex((i) => (i - 1 + count) % count);
-  const next = () => setActiveIndex((i) => (i + 1) % count);
+  const prev = () => {
+    cosmicAudio.playUiSlide();
+    setActiveIndex((i) => (i - 1 + count) % count);
+  };
+  const next = () => {
+    cosmicAudio.playUiSlide();
+    setActiveIndex((i) => (i + 1) % count);
+  };
 
   useEffect(() => {
-    if (!viewingPdf) return;
+    if (!viewingCert) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setViewingPdf(null);
+      if (e.key === "Escape") setViewingCert(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [viewingPdf]);
+  }, [viewingCert]);
 
   const activeCert = AISEC_CERTIFICATES[activeIndex];
 
@@ -62,7 +69,7 @@ export function CertGallery3D({
 
         <div
           className={`relative mx-auto flex items-center justify-center ${
-            compact ? "h-[250px] sm:h-[270px]" : "h-[270px] sm:h-[310px]"
+            compact ? "h-[280px] sm:h-[330px]" : "h-[310px] sm:h-[365px]"
           }`}
           style={{ transformStyle: "preserve-3d" }}
         >
@@ -75,7 +82,7 @@ export function CertGallery3D({
             const absOff = Math.abs(offset);
             const isCenter = offset === 0;
             const rotateY = offset * -34;
-            const translateX = offset * (compact ? 170 : 225);
+            const translateX = offset * (compact ? 185 : 240);
             const translateZ = isCenter ? 70 : -absOff * 130;
             const scale = isCenter ? 1 : Math.max(0.62, 1 - absOff * 0.18);
             const opacity = absOff > 2 ? 0 : isCenter ? 1 : Math.max(0.32, 0.78 - absOff * 0.2);
@@ -85,8 +92,9 @@ export function CertGallery3D({
                 key={cert.id}
                 onClick={() => {
                   if (isCenter) {
-                    setViewingPdf(cert);
+                    setViewingCert(cert);
                   } else {
+                    cosmicAudio.playUiSlide();
                     setActiveIndex(idx);
                   }
                 }}
@@ -95,8 +103,11 @@ export function CertGallery3D({
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    if (isCenter) setViewingPdf(cert);
-                    else setActiveIndex(idx);
+                    if (isCenter) setViewingCert(cert);
+                    else {
+                      cosmicAudio.playUiSlide();
+                      setActiveIndex(idx);
+                    }
                   }
                 }}
                 aria-label={`${cert.title} certificate`}
@@ -107,48 +118,48 @@ export function CertGallery3D({
                   transition: "transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease",
                   pointerEvents: absOff > 2 ? "none" : "auto",
                 }}
-                className={`absolute w-[250px] sm:w-[320px] rounded-2xl p-5 cursor-pointer select-none shadow-2xl border ${
+                className={`absolute w-[260px] sm:w-[340px] rounded-2xl p-2.5 sm:p-3 cursor-pointer select-none shadow-2xl border ${
                   isCenter
-                    ? "border-emerald-400/70 bg-gradient-to-br from-slate-900/95 via-slate-950/95 to-emerald-950/90 shadow-[0_0_45px_rgba(16,185,129,0.28)]"
+                    ? "border-emerald-400/75 bg-gradient-to-br from-slate-900/95 via-slate-950/95 to-emerald-950/90 shadow-[0_0_45px_rgba(16,185,129,0.3)]"
                     : "border-white/15 bg-slate-950/85 hover:border-emerald-400/40"
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
-                    <ShieldCheck className="w-3 h-3" />
-                    {cert.badgeLabel}
-                  </span>
-                  <span className="text-[10px] font-mono text-slate-400">
-                    {cert.trainingHours} HRS
-                  </span>
+                <div className="relative overflow-hidden rounded-xl border border-white/15 bg-white">
+                  <img
+                    src={cert.imageUrl}
+                    alt={cert.title}
+                    loading="lazy"
+                    className="w-full aspect-[4/3] object-cover block"
+                  />
+                  {isCenter && (
+                    <span className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-slate-950/75 text-emerald-300 border border-emerald-400/40 backdrop-blur-sm">
+                      <Maximize2 className="w-2.5 h-2.5" />
+                      View
+                    </span>
+                  )}
                 </div>
 
-                <div className="flex items-start gap-2.5">
-                  <Award className="w-7 h-7 text-amber-400 shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-emerald-300/85">
-                      AISEC University
-                    </p>
-                    <h4 className="font-display text-lg sm:text-xl text-white leading-snug mt-0.5">
+                <div className="mt-2.5 px-1 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
+                      <ShieldCheck className="w-3 h-3" />
+                      {cert.badgeLabel}
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      {cert.trainingHours} HRS
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="font-semibold text-xs sm:text-sm text-white truncate">
                       {cert.title}
                     </h4>
+                    {isCenter && (
+                      <span className="text-[10px] font-medium text-emerald-300 shrink-0">
+                        Click to expand
+                      </span>
+                    )}
                   </div>
                 </div>
-
-                <div className="mt-4 pt-3 border-t border-white/10 space-y-1">
-                  <p className="text-xs font-medium text-cyan-200">{PROFILE.name}</p>
-                  <p className="text-[11px] text-slate-400">{cert.completedDate}</p>
-                  <p className="text-[9px] font-mono text-slate-500 truncate">
-                    ID: {cert.uuid}
-                  </p>
-                </div>
-
-                {isCenter && (
-                  <div className="mt-3 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
-                    <FileText className="w-3.5 h-3.5" />
-                    Click to open original PDF
-                  </div>
-                )}
               </div>
             );
           })}
@@ -171,7 +182,10 @@ export function CertGallery3D({
                 key={cert.id}
                 type="button"
                 aria-label={`Select ${cert.title}`}
-                onClick={() => setActiveIndex(idx)}
+                onClick={() => {
+                  cosmicAudio.playUiSlide();
+                  setActiveIndex(idx);
+                }}
                 className={`h-2 rounded-full transition-all cursor-pointer ${
                   idx === activeIndex
                     ? "w-6 bg-emerald-400 shadow-[0_0_10px_#10b981]"
@@ -195,19 +209,27 @@ export function CertGallery3D({
         <div className="relative z-30 mt-4 flex flex-wrap items-center justify-center gap-2 px-3">
           <button
             type="button"
-            onClick={() => setViewingPdf(activeCert)}
+            onClick={() => setViewingCert(activeCert)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-500 text-slate-950 font-semibold text-xs hover:bg-emerald-400 cursor-pointer shadow-lg"
           >
-            <FileText className="w-3.5 h-3.5" />
-            View Original PDF
+            <Maximize2 className="w-3.5 h-3.5" />
+            View Full Image
           </button>
           <a
             href={activeCert.pdfUrl}
             download
             className="glass-panel inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium hover:border-emerald-400/60"
           >
-            <Download className="w-3.5 h-3.5" />
+            <FileText className="w-3.5 h-3.5" />
             Download PDF
+          </a>
+          <a
+            href={activeCert.imageUrl}
+            download
+            className="glass-panel inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium hover:border-emerald-400/60"
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            Download Image
           </a>
           <a
             href={activeCert.verifyUrl}
@@ -221,48 +243,57 @@ export function CertGallery3D({
         </div>
       </div>
 
-      {/* Embedded PDF Viewer Modal */}
-      {viewingPdf && (
+      {/* High-Resolution Certificate Image Lightbox */}
+      {viewingCert && (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center p-2.5 sm:p-6 bg-slate-950/80 backdrop-blur-md"
-          onClick={() => setViewingPdf(null)}
+          className="fixed inset-0 z-[70] flex items-center justify-center p-2.5 sm:p-6 bg-slate-950/85 backdrop-blur-md"
+          onClick={() => setViewingCert(null)}
           role="dialog"
           aria-modal="true"
-          aria-label={viewingPdf.title}
+          aria-label={viewingCert.title}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="glass-panel-strong w-full max-w-4xl h-[86dvh] rounded-3xl flex flex-col overflow-hidden border border-emerald-400/50 shadow-2xl"
+            className="glass-panel-strong w-full max-w-4xl max-h-[90dvh] rounded-3xl flex flex-col overflow-hidden border border-emerald-400/50 shadow-2xl"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-3 border-b border-slate-900/10 dark:border-white/10 shrink-0">
               <div className="min-w-0">
                 <p className="text-[10px] font-mono uppercase tracking-widest text-emerald-500">
-                  AISEC University · {viewingPdf.trainingHours} Training Hours
+                  AISEC University · {viewingCert.trainingHours} Training Hours
                 </p>
                 <h3 className="font-display text-lg sm:text-xl truncate">
-                  {viewingPdf.title}
+                  {viewingCert.title}
                 </h3>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <a
-                  href={viewingPdf.pdfUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="surface-card px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 hover:border-emerald-400/60"
+                  href={viewingCert.pdfUrl}
+                  download
+                  className="surface-card px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1.5 hover:border-emerald-400/60"
                 >
-                  Open PDF <ExternalLink className="w-3 h-3" />
+                  <FileText className="w-3 h-3" />
+                  Download PDF
                 </a>
                 <a
-                  href={viewingPdf.pdfUrl}
+                  href={viewingCert.imageUrl}
                   download
-                  className="surface-card px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 hover:border-emerald-400/60"
+                  className="surface-card px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1.5 hover:border-emerald-400/60"
                 >
                   <Download className="w-3 h-3" />
+                  Download Image
+                </a>
+                <a
+                  href={viewingCert.verifyUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="surface-card px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-300 hover:border-emerald-400/60"
+                >
+                  Verify <ExternalLink className="w-3 h-3" />
                 </a>
                 <button
                   type="button"
-                  onClick={() => setViewingPdf(null)}
-                  aria-label="Close PDF viewer"
+                  onClick={() => setViewingCert(null)}
+                  aria-label="Close certificate viewer"
                   className="p-2 rounded-full hover:bg-slate-900/10 dark:hover:bg-white/10 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
@@ -270,11 +301,11 @@ export function CertGallery3D({
               </div>
             </div>
 
-            <div className="flex-1 bg-slate-900 relative">
-              <iframe
-                src={`${viewingPdf.pdfUrl}#view=FitH`}
-                title={viewingPdf.title}
-                className="w-full h-full border-0"
+            <div className="flex-1 bg-slate-950/90 p-3 sm:p-6 flex items-center justify-center overflow-auto">
+              <img
+                src={viewingCert.imageUrl}
+                alt={viewingCert.title}
+                className="max-w-full max-h-[72dvh] object-contain rounded-xl shadow-2xl bg-white"
               />
             </div>
           </div>
