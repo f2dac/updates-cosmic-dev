@@ -4,6 +4,7 @@ import { createSolarSystem, type QualityTier, type SolarSystemHandle } from "./s
 import { createStarfury, type StarfuryHandle } from "./starfury.ts";
 import {
   BattleEngine,
+  type BattleCarryOver,
   type BattlePhase,
   type BattleState,
   type Difficulty,
@@ -487,11 +488,17 @@ export class CosmicEngine {
     }
   }
 
-  public startPlanetBattle(planetId: SectorId, difficulty: Difficulty) {
+  public startPlanetBattle(
+    planetId: SectorId,
+    difficulty: Difficulty,
+    carryOver?: BattleCarryOver
+  ) {
     const body = this.solarSystem.bodies.get(planetId);
     if (!body) return;
     preloadModelsForSector(planetId);
-    this.preBattleShipPos.copy(this.shipPos);
+    if (!carryOver) {
+      this.preBattleShipPos.copy(this.shipPos);
+    }
     this.battlePlanetId = planetId;
     this.battleSurfaceSwitched = false;
     this.mode = "battle";
@@ -504,7 +511,7 @@ export class CosmicEngine {
     this.surfaceArena.hideAll();
     this.surfaceArena.prepare(planetId);
     this.renderer.domElement.style.cursor = "crosshair";
-    this.battle.start(planetId, difficulty);
+    this.battle.start(planetId, difficulty, carryOver);
   }
 
   public skipCutscene() {

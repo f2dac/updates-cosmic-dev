@@ -6,12 +6,16 @@ import {
   type ProjectedLabel,
   type VirtualFlightInput,
 } from "../engine/cosmicEngine.ts";
-import type { BattleState, Difficulty } from "../engine/battleEngine.ts";
+import type { BattleCarryOver, BattleState, Difficulty } from "../engine/battleEngine.ts";
 import type { SectorId } from "../data/profile.ts";
 import { TRANSLATIONS, type LangCode } from "../data/i18n.ts";
 
 export interface CosmicCanvasHandle {
-  startPlanetBattle: (planetId: SectorId, difficulty: Difficulty) => void;
+  startPlanetBattle: (
+    planetId: SectorId,
+    difficulty: Difficulty,
+    carryOver?: BattleCarryOver
+  ) => void;
   skipCutscene: () => void;
   exitBattle: () => void;
   setBattleFiring: (active: boolean) => void;
@@ -68,8 +72,8 @@ export const CosmicCanvas = forwardRef<CosmicCanvasHandle, CosmicCanvasProps>(
     readyCbRef.current = onReady;
 
     useImperativeHandle(ref, () => ({
-      startPlanetBattle: (planetId, difficulty) =>
-        engineRef.current?.startPlanetBattle(planetId, difficulty),
+      startPlanetBattle: (planetId, difficulty, carryOver) =>
+        engineRef.current?.startPlanetBattle(planetId, difficulty, carryOver),
       skipCutscene: () => engineRef.current?.skipCutscene(),
       exitBattle: () => engineRef.current?.exitBattle(),
       setBattleFiring: (active) => engineRef.current?.setBattleFiring(active),

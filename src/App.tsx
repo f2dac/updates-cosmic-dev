@@ -233,6 +233,27 @@ export default function App() {
     []
   );
 
+  const handleNextSectorBattle = useCallback(() => {
+    if (!battleState?.nextSectorId) return;
+    battleActiveRef.current = true;
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    cosmicAudio.playUiModeSwitch();
+    setPendingScore(null);
+    canvasRef.current?.startPlanetBattle(battleState.nextSectorId, battleState.difficulty, {
+      score: battleState.score,
+      kills: battleState.kills,
+      bossesDefeated: battleState.bossesDefeated,
+      clearedSectors: battleState.clearedSectors,
+      playerHp: battleState.playerHp,
+      weaponLevel: battleState.weaponLevel,
+      barrierCooldown: battleState.barrierCooldown,
+    });
+  }, [battleState]);
+
+  const handleStayHere = useCallback(() => {
+    setBattleState((prev) => (prev ? { ...prev, phase: "fighting", bossActive: false } : prev));
+  }, []);
+
   const handleExitBattle = useCallback(() => {
     battleActiveRef.current = false;
     cosmicAudio.playUiModeSwitch();
@@ -444,6 +465,8 @@ export default function App() {
           onExit={handleExitBattle}
           onOpenScoreboard={handleOpenScoreboard}
           onRestart={(diff) => handleLaunchBattle(battleState.planetId, diff)}
+          onNextSector={handleNextSectorBattle}
+          onStayHere={handleStayHere}
           onFireHold={(active) => canvasRef.current?.setBattleFiring(active)}
           onVirtualInput={handleVirtualInput}
         />

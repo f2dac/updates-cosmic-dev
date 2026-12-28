@@ -23,6 +23,8 @@ interface BattleHudProps {
   onExit: () => void;
   onOpenScoreboard: () => void;
   onRestart: (difficulty: Difficulty) => void;
+  onNextSector: () => void;
+  onStayHere: () => void;
   onFireHold: (active: boolean) => void;
   onVirtualInput: (patch: Partial<VirtualFlightInput>) => void;
 }
@@ -35,6 +37,8 @@ export function BattleHud({
   onExit,
   onOpenScoreboard,
   onRestart,
+  onNextSector,
+  onStayHere,
   onFireHold,
   onVirtualInput,
 }: BattleHudProps) {
@@ -141,7 +145,21 @@ export function BattleHud({
           <div className="flex items-center justify-between text-[10px] font-mono opacity-80">
             <span>WAVE {battle.wave}</span>
             <span>KILLS {battle.kills}</span>
+            <span className="text-cyan-300">GUN LV.{battle.weaponLevel}</span>
           </div>
+          {(battle.barrierActive || battle.barrierCooldown > 0) && (
+            <div className="flex items-center justify-between text-[9px] font-mono">
+              {battle.barrierActive ? (
+                <span className="text-violet-300 font-semibold">
+                  BARRIER {battle.barrierTimeLeft.toFixed(1)}s
+                </span>
+              ) : (
+                <span className="text-slate-400">
+                  BARRIER CD {battle.barrierCooldown.toFixed(0)}s
+                </span>
+              )}
+            </div>
+          )}
           <div className="text-[9px] font-mono text-cyan-300/80 truncate">
             {battle.arenaBiome} · {battle.arenaWeather}
           </div>
@@ -192,18 +210,6 @@ export function BattleHud({
             className="glass-panel-strong w-9 h-9 rounded-full flex items-center justify-center hover:border-cyan-400 cursor-pointer"
           >
             {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-cyan-300" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onOpenScoreboard();
-            }}
-            aria-label="Open scoreboard"
-            className="glass-panel-strong w-9 h-9 rounded-full flex items-center justify-center hover:border-amber-400 cursor-pointer"
-          >
-            <Trophy className="w-4 h-4 text-amber-300" />
           </button>
 
           <button
@@ -273,7 +279,11 @@ export function BattleHud({
                 battle.phase === "victory" ? "text-emerald-400" : "text-rose-400"
               }`}
             >
-              {battle.phase === "victory" ? "SECTOR SECURED" : "HULL BREACHED"}
+              {battle.phase === "victory"
+                ? battle.allBossesCleared
+                  ? "GALAXY CONQUERED"
+                  : "SECTOR SECURED"
+                : "HULL BREACHED"}
             </h2>
 
             <div className="grid grid-cols-3 gap-2 font-mono">
@@ -289,36 +299,75 @@ export function BattleHud({
               </div>
               <div className="surface-card rounded-xl p-2.5">
                 <div className="text-lg font-bold text-amber-300">
-                  {battle.bossesDefeated}
+                  {battle.bossesDefeated}/7
                 </div>
                 <div className="text-[10px] opacity-70">BOSSES</div>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenScoreboard}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-amber-400 text-slate-950 font-semibold text-xs sm:text-sm hover:bg-amber-300 cursor-pointer"
-              >
-                <Trophy className="w-4 h-4" />
-                Save to Scoreboard
-              </button>
-              <button
-                type="button"
-                onClick={() => onRestart(battle.difficulty)}
-                className="surface-card inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full font-medium text-xs sm:text-sm hover:border-cyan-400 cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-                Play Again
-              </button>
-              <button
-                type="button"
-                onClick={onExit}
-                className="surface-card px-4 py-2.5 rounded-full text-xs sm:text-sm hover:border-white/30 cursor-pointer"
-              >
-                Exit
-              </button>
+              {battle.phase === "victory" && battle.allBossesCleared ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={onOpenScoreboard}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-amber-400 text-slate-950 font-semibold text-xs sm:text-sm hover:bg-amber-300 cursor-pointer"
+                  >
+                    <Trophy className="w-4 h-4" />
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onStayHere}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-cyan-400 text-slate-950 font-semibold text-xs sm:text-sm hover:bg-cyan-300 cursor-pointer"
+                  >
+                    Stay Here
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onExit}
+                    className="surface-card px-5 py-2.5 rounded-full text-xs sm:text-sm hover:border-white/30 cursor-pointer"
+                  >
+                    Exit
+                  </button>
+                </>
+              ) : (
+                <>
+                  {battle.phase === "victory" && battle.nextSectorId && (
+                    <button
+                      type="button"
+                      onClick={onNextSector}
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 font-semibold text-xs sm:text-sm hover:opacity-90 cursor-pointer shadow-lg"
+                    >
+                      <FastForward className="w-4 h-4" />
+                      Next Sector: {battle.nextSectorName}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenScoreboard}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-amber-400 text-slate-950 font-semibold text-xs sm:text-sm hover:bg-amber-300 cursor-pointer"
+                  >
+                    <Trophy className="w-4 h-4" />
+                    Save to Leaderboard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRestart(battle.difficulty)}
+                    className="surface-card inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full font-medium text-xs sm:text-sm hover:border-cyan-400 cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    {battle.phase === "gameover" ? "Retry" : "New Run"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onExit}
+                    className="surface-card px-4 py-2.5 rounded-full text-xs sm:text-sm hover:border-white/30 cursor-pointer"
+                  >
+                    Exit
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

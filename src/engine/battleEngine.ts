@@ -15,6 +15,26 @@ export type Difficulty = "easy" | "medium" | "hard";
 export type BattlePhase = "idle" | "cutscene" | "fighting" | "victory" | "gameover";
 export type { EnemyArchetype };
 
+export const CAMPAIGN_ORDER: SectorId[] = [
+  "core",
+  "aurora",
+  "projects",
+  "security",
+  "opensource",
+  "armory",
+  "career",
+];
+
+export interface BattleCarryOver {
+  score: number;
+  kills: number;
+  bossesDefeated: number;
+  clearedSectors: SectorId[];
+  playerHp?: number;
+  weaponLevel?: number;
+  barrierCooldown?: number;
+}
+
 export interface BattleState {
   phase: BattlePhase;
   planetId: SectorId;
@@ -33,8 +53,17 @@ export interface BattleState {
   wave: number;
   kills: number;
   bossesDefeated: number;
+  clearedSectors: SectorId[];
+  nextSectorId: SectorId | null;
+  nextSectorName: string | null;
+  allBossesCleared: boolean;
   playerHp: number;
   playerMaxHp: number;
+  weaponLevel: number;
+  barrierActive: boolean;
+  barrierTimeLeft: number;
+  barrierCooldown: number;
+  barrierMaxCooldown: number;
   bossActive: boolean;
   bossHp: number;
   bossMaxHp: number;
@@ -132,11 +161,18 @@ interface EnemyShip {
   points: number;
   fireCooldown: number;
   phaseOffset: number;
-  orbitAngle: number;
-  orbitRadius: number;
-  orbitHeight: number;
+  vel: THREE.Vector3;
+  wanderOffset: THREE.Vector3;
+  wanderTimer: number;
   isBoss: boolean;
   phase2Triggered: boolean;
+}
+
+interface ItemDrop {
+  mesh: THREE.Group;
+  kind: "weapon" | "barrier";
+  life: number;
+  bobPhase: number;
 }
 
 interface BurstParticle {
@@ -161,6 +197,8 @@ export class BattleEngine {
   private enemies: EnemyShip[] = [];
   private bolts: LaserBolt[] = [];
   private particles: BurstParticle[] = [];
+  private items: ItemDrop[] = [];
+  private stayHereActive = false;
 
   private bossRef: EnemyShip | null = null;
   private fireCooldown = 0;
@@ -186,8 +224,17 @@ export class BattleEngine {
     wave: 1,
     kills: 0,
     bossesDefeated: 0,
+    clearedSectors: [],
+    nextSectorId: "projects",
+    nextSectorName: "Projects",
+    allBossesCleared: false,
     playerHp: 120,
     playerMaxHp: 120,
+    weaponLevel: 1,
+    barrierActive: false,
+    barrierTimeLeft: 0,
+    barrierCooldown: 0,
+    barrierMaxCooldown: 12,
     bossActive: false,
     bossHp: 0,
     bossMaxHp: 390,
@@ -262,13 +309,35 @@ export class BattleEngine {
     }
     for (const b of this.bolts) this.group.remove(b.mesh);
     for (const p of this.particles) this.group.remove(p.mesh);
+    for (const it of this.items) this.group.remove(it.mesh);
     this.enemies = [];
     this.bolts = [];
     this.particles = [];
+    this.items = [];
     this.bossRef = null;
   }
 
-  public start(planetId: SectorId, difficulty: Difficulty) {
+  private computeNextSector(currentId: SectorId, cleared: SectorId[]): {
+    nextSectorId: SectorId | null;
+    nextSectorName: string | null;
+    allBossesCleared: boolean;
+  } {
+    const startIdx = Math.max(0, CAMPAIGN_ORDER.indexOf(currentId));
+    for (let step = 1; step <= CAMPAIGN_ORDER.length; step++) {
+      const candidate = CAMPAIGN_ORDER[(startIdx + step) % CAMPAIGN_ORDER.length];
+      if (!cleared.includes(candidate)) {
+        const meta = COSMIC_BODIES.find((b) => b.id === candidate);
+        return {
+          nextSectorId: candidate,
+          nextSectorName: meta?.shortLabel ?? candidate,
+          allBossesCleared: false,
+        };
+      }
+    }
+    return { nextSectorId: null, nextSectorName: null, allBossesCleared: true };
+  }
+
+  public start(planetId: SectorId, difficulty: Difficulty, carryOver?: BattleCarryOver) {
     this.clearEntities();
     preloadModelsForSector(planetId);
     const body = COSMIC_BODIES.find((b) => b.id === planetId) ?? COSMIC_BODIES[0];
@@ -276,6 +345,13 @@ export class BattleEngine {
     const arenaInfo = SECTOR_ARENA_INFO[planetId];
     const roster = SECTOR_ROSTER[planetId];
     this.planetConfig = body;
+
+    const clearedSectors = carryOver ? [...carryOver.clearedSectors] : [];
+    const nextInfo = this.computeNextSector(planetId, clearedSectors);
+    const startingHp =
+      carryOver?.playerHp !== undefined
+        ? Math.min(cfg.playerMaxHp, Math.max(Math.round(cfg.playerMaxHp * 0.4), carryOver.playerHp))
+        : cfg.playerMaxHp;
 
     this.state = {
       phase: "cutscene",
@@ -290,13 +366,22 @@ export class BattleEngine {
       bossAccent: body.bossAccent ?? body.accentHex,
       bossPhase: 1,
       difficulty,
-      score: 0,
+      score: carryOver?.score ?? 0,
       combo: 1,
       wave: 1,
-      kills: 0,
-      bossesDefeated: 0,
-      playerHp: cfg.playerMaxHp,
+      kills: carryOver?.kills ?? 0,
+      bossesDefeated: carryOver?.bossesDefeated ?? 0,
+      clearedSectors,
+      nextSectorId: nextInfo.nextSectorId,
+      nextSectorName: nextInfo.nextSectorName,
+      allBossesCleared: nextInfo.allBossesCleared,
+      playerHp: startingHp,
       playerMaxHp: cfg.playerMaxHp,
+      weaponLevel: Math.max(1, Math.min(4, carryOver?.weaponLevel ?? 1)),
+      barrierActive: false,
+      barrierTimeLeft: 0,
+      barrierCooldown: Math.max(0, carryOver?.barrierCooldown ?? 0),
+      barrierMaxCooldown: 12,
       bossActive: false,
       bossHp: 0,
       bossMaxHp: cfg.bossMaxHp,
@@ -304,6 +389,7 @@ export class BattleEngine {
       elapsedSec: 0,
       cutsceneProgress: 0,
     };
+    this.stayHereActive = false;
     this.fireCooldown = 0;
     this.firingHeld = false;
     this.comboTimer = 0;
@@ -325,9 +411,20 @@ export class BattleEngine {
     }
   }
 
+  public stayHere() {
+    this.stayHereActive = true;
+    this.firingHeld = false;
+    this.onStateChange(this.getState());
+  }
+
+  public isStayingHere(): boolean {
+    return this.stayHereActive;
+  }
+
   public exit() {
     this.clearEntities();
     this.firingHeld = false;
+    this.stayHereActive = false;
     this.state.phase = "idle";
     cosmicAudio.setMusicMode("ambient");
     this.onStateChange(this.getState());
@@ -401,9 +498,9 @@ export class BattleEngine {
         points: 1500,
         fireCooldown: cfg.bossFireInterval,
         phaseOffset: Math.random() * Math.PI * 2,
-        orbitAngle: -Math.PI / 2,
-        orbitRadius: 18,
-        orbitHeight: 13.5,
+        vel: new THREE.Vector3(),
+        wanderOffset: new THREE.Vector3(0, 4, -26),
+        wanderTimer: 2.0,
         isBoss: true,
         phase2Triggered: false,
       };
@@ -457,9 +554,13 @@ export class BattleEngine {
         points: spec.points,
         fireCooldown: 0.75 + Math.random() * cfg.enemyFireInterval,
         phaseOffset: Math.random() * Math.PI * 2,
-        orbitAngle: Math.atan2(pos.z - hubCenter.z, pos.x - hubCenter.x),
-        orbitRadius: 14 + (i % 3) * 6.5,
-        orbitHeight: (i % 3) * 3.2 - 1.5,
+        vel: new THREE.Vector3(),
+        wanderOffset: new THREE.Vector3(
+          (Math.random() - 0.5) * 44,
+          (Math.random() - 0.5) * 14,
+          (Math.random() - 0.5) * 44
+        ),
+        wanderTimer: 1.5 + Math.random() * 2.5,
         isBoss: false,
         phase2Triggered: false,
       });
@@ -486,36 +587,85 @@ export class BattleEngine {
     }
   }
 
+  private spawnMysticalBox(pos: THREE.Vector3, forceKind?: "weapon" | "barrier") {
+    const kind: "weapon" | "barrier" = forceKind ?? (Math.random() < 0.55 ? "weapon" : "barrier");
+    const g = new THREE.Group();
+    const color = kind === "weapon" ? 0x38bdf8 : 0xa78bfa;
+    const coreGeo =
+      kind === "weapon"
+        ? new THREE.BoxGeometry(1.5, 1.5, 1.5)
+        : new THREE.OctahedronGeometry(1.15, 0);
+    const coreMat = new THREE.MeshStandardMaterial({
+      color,
+      emissive: color,
+      emissiveIntensity: 0.9,
+      metalness: 0.7,
+      roughness: 0.18,
+    });
+    const ringGeo = new THREE.TorusGeometry(1.75, 0.08, 8, 28);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: kind === "weapon" ? 0xfde68a : 0x6ee7b7,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+    });
+    const core = new THREE.Mesh(coreGeo, coreMat);
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = Math.PI / 2;
+    g.add(core, ring);
+    g.position.copy(pos);
+    this.group.add(g);
+    this.items.push({ mesh: g, kind, life: 16, bobPhase: Math.random() * Math.PI * 2 });
+  }
+
   public firePlayerLaser(shipPos: THREE.Vector3, shipForward: THREE.Vector3) {
     if (this.state.phase !== "fighting" || this.fireCooldown > 0) return;
-    this.fireCooldown = 0.14;
+    const lvl = this.state.weaponLevel;
+    this.fireCooldown = lvl >= 4 ? 0.11 : lvl >= 3 ? 0.12 : 0.14;
 
+    // Pure manual aiming — NO auto-lock / magnetic aim assist!
     const aimDir = shipForward.clone().normalize();
-    let bestEnemy: EnemyShip | null = null;
-    let bestDot = 0.8;
-    for (const e of this.enemies) {
-      const toE = e.mesh.position.clone().sub(shipPos).normalize();
-      const d = toE.dot(aimDir);
-      if (d > bestDot) {
-        bestDot = d;
-        bestEnemy = e;
-      }
-    }
-    const finalDir = bestEnemy
-      ? bestEnemy.mesh.position.clone().sub(shipPos).normalize()
-      : aimDir;
+    const right = new THREE.Vector3(-aimDir.z, 0, aimDir.x).normalize();
 
-    const bolt = new THREE.Mesh(this.playerBoltGeo, this.playerBoltMat);
-    bolt.position.copy(shipPos).addScaledVector(finalDir, 1.3);
-    bolt.lookAt(bolt.position.clone().add(finalDir));
-    this.group.add(bolt);
-    this.bolts.push({
-      mesh: bolt,
-      vel: finalDir.multiplyScalar(72),
-      fromPlayer: true,
-      damage: 20,
-      life: 1.9,
-    });
+    const offsets: Array<{ lat: number; spread: number }> =
+      lvl === 1
+        ? [{ lat: 0, spread: 0 }]
+        : lvl === 2
+          ? [
+              { lat: -0.55, spread: 0 },
+              { lat: 0.55, spread: 0 },
+            ]
+          : lvl === 3
+            ? [
+                { lat: -0.65, spread: -0.04 },
+                { lat: 0, spread: 0 },
+                { lat: 0.65, spread: 0.04 },
+              ]
+            : [
+                { lat: -0.9, spread: -0.06 },
+                { lat: -0.32, spread: -0.02 },
+                { lat: 0.32, spread: 0.02 },
+                { lat: 0.9, spread: 0.06 },
+              ];
+
+    const dmg = lvl >= 4 ? 22 : lvl >= 3 ? 21 : 20;
+    for (const o of offsets) {
+      const boltDir = aimDir.clone().addScaledVector(right, o.spread).normalize();
+      const bolt = new THREE.Mesh(this.playerBoltGeo, this.playerBoltMat);
+      bolt.position
+        .copy(shipPos)
+        .addScaledVector(boltDir, 1.3)
+        .addScaledVector(right, o.lat);
+      bolt.lookAt(bolt.position.clone().add(boltDir));
+      this.group.add(bolt);
+      this.bolts.push({
+        mesh: bolt,
+        vel: boltDir.multiplyScalar(76),
+        fromPlayer: true,
+        damage: dmg,
+        life: 1.9,
+      });
+    }
     cosmicAudio.playPlayerLaser();
   }
 
@@ -555,6 +705,15 @@ export class BattleEngine {
     const cfg = DIFFICULTY_CONFIGS[this.state.difficulty];
     this.state.elapsedSec += dt;
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    if (this.state.barrierActive) {
+      this.state.barrierTimeLeft = Math.max(0, this.state.barrierTimeLeft - dt);
+      if (this.state.barrierTimeLeft <= 0) {
+        this.state.barrierActive = false;
+      }
+    }
+    if (this.state.barrierCooldown > 0) {
+      this.state.barrierCooldown = Math.max(0, this.state.barrierCooldown - dt);
+    }
     if (this.firingHeld && this.fireCooldown <= 0) {
       this.firePlayerLaser(shipPos, shipForward);
     }
@@ -605,30 +764,58 @@ export class BattleEngine {
       }
 
       enemy.mixer?.update(dt);
-      enemy.orbitAngle += dt * (enemy.isBoss ? (enemy.phase2Triggered ? 0.34 : 0.22) : cfg.enemySpeed * 0.045 * enemy.speedMult);
+      // Independent 360° 3D steering & roaming around the player
+      enemy.wanderTimer -= dt;
+      if (enemy.wanderTimer <= 0) {
+        enemy.wanderTimer = enemy.isBoss ? 1.8 + Math.random() * 1.6 : 1.4 + Math.random() * 2.4;
+        const angle = Math.random() * Math.PI * 2;
+        const radius = enemy.isBoss ? 20 + Math.random() * 18 : 16 + Math.random() * 26;
+        enemy.wanderOffset.set(
+          Math.cos(angle) * radius,
+          (Math.random() - 0.35) * (enemy.isBoss ? 12 : 14),
+          Math.sin(angle) * radius
+        );
+      }
 
-      const weave = Math.sin(elapsed * (enemy.isBoss ? 1.1 : 2.1) + enemy.phaseOffset);
-      const tx =
-        this.combatHub.x +
-        Math.cos(enemy.orbitAngle) * (enemy.orbitRadius + weave * (enemy.isBoss ? 3.5 : 4.2));
-      const tz =
-        this.combatHub.z +
-        Math.sin(enemy.orbitAngle) * (enemy.orbitRadius * 0.65 + weave * (enemy.isBoss ? 2.5 : 3.2));
-      const gY = this.lastGetGroundHeight ? this.lastGetGroundHeight(tx, tz) : -4;
-      let ty =
-        Math.max(gY + (enemy.isBoss ? 11.0 : 5.5), shipPos.y + enemy.orbitHeight) +
-        Math.cos(elapsed * 1.45 + enemy.phaseOffset) * (enemy.isBoss ? 3.2 : 2.6);
+      const desiredPos = shipPos.clone().add(enemy.wanderOffset);
+      const gY = this.lastGetGroundHeight ? this.lastGetGroundHeight(desiredPos.x, desiredPos.z) : -4;
+      desiredPos.y = Math.max(gY + (enemy.isBoss ? 11.0 : 5.5), desiredPos.y);
 
-      // Evasive maneuvering on Medium/Hard AI
+      const steer = desiredPos.sub(enemy.mesh.position);
+      const steerDist = steer.length();
+      if (steerDist > 0.1) steer.divideScalar(steerDist);
+
+      // Enemy-to-enemy separation so monsters never clump in lockstep
+      for (const other of this.enemies) {
+        if (other === enemy) continue;
+        const sep = enemy.mesh.position.clone().sub(other.mesh.position);
+        const d = sep.length();
+        const minSep = enemy.isBoss || other.isBoss ? 14 : 7.5;
+        if (d > 0.01 && d < minSep) {
+          steer.addScaledVector(sep.divideScalar(d), (minSep - d) * 0.35);
+        }
+      }
+
+      // Evasive dodge on Medium/Hard AI
       if (!enemy.isBoss && cfg.dodgeFactor > 0.2) {
         const toEnemy = enemy.mesh.position.clone().sub(shipPos).normalize();
         if (toEnemy.dot(shipForward) > 0.92) {
-          ty += Math.sin(elapsed * 6.5 + enemy.phaseOffset) * 4.5 * cfg.dodgeFactor;
+          steer.y += Math.sin(elapsed * 6.5 + enemy.phaseOffset) * 2.2 * cfg.dodgeFactor;
         }
       }
-      const targetPos = new THREE.Vector3(tx, Math.max(gY + 5.5, ty), tz);
 
-      enemy.mesh.position.lerp(targetPos, Math.min(1, dt * (enemy.isBoss ? 2.1 : 3.0)));
+      const maxSpeed = enemy.isBoss
+        ? (enemy.phase2Triggered ? 18 : 12.5)
+        : cfg.enemySpeed * 1.45 * enemy.speedMult;
+      enemy.vel.addScaledVector(steer, dt * (enemy.isBoss ? 22 : 26));
+      enemy.vel.multiplyScalar(Math.pow(0.28, dt));
+      if (enemy.vel.length() > maxSpeed) enemy.vel.setLength(maxSpeed);
+      enemy.mesh.position.addScaledVector(enemy.vel, dt);
+
+      const groundHere = this.lastGetGroundHeight
+        ? this.lastGetGroundHeight(enemy.mesh.position.x, enemy.mesh.position.z)
+        : -4;
+      enemy.mesh.position.y = Math.max(groundHere + (enemy.isBoss ? 10.5 : 5.2), enemy.mesh.position.y);
       enemy.mesh.lookAt(shipPos.x, enemy.mesh.position.y, shipPos.z);
 
       // Rotate tactical target ring & bespoke Boss celestial appendages
@@ -727,16 +914,29 @@ export class BattleEngine {
               this.enemies.splice(j, 1);
               cosmicAudio.playExplosion(enemy.isBoss);
 
-              this.state.kills += 1;
-              this.state.combo = Math.min(8, this.state.combo + 1);
+              if (!enemy.isBoss) {
+                this.state.kills += 1;
+                if (Math.random() < 0.38) {
+                  this.spawnMysticalBox(centerCheck);
+                }
+              }
+              this.state.combo = Math.min(4, this.state.combo + 1);
               this.comboTimer = 4.2;
               this.state.score += Math.round(enemy.points * this.state.combo * cfg.scoreMultiplier);
 
               if (enemy.isBoss) {
+                this.spawnMysticalBox(centerCheck, "weapon");
                 this.bossRef = null;
                 this.state.bossActive = false;
                 this.state.bossPhase = 1;
                 this.state.bossesDefeated += 1;
+                if (!this.state.clearedSectors.includes(this.state.planetId)) {
+                  this.state.clearedSectors = [...this.state.clearedSectors, this.state.planetId];
+                }
+                const nextInfo = this.computeNextSector(this.state.planetId, this.state.clearedSectors);
+                this.state.nextSectorId = nextInfo.nextSectorId;
+                this.state.nextSectorName = nextInfo.nextSectorName;
+                this.state.allBossesCleared = nextInfo.allBossesCleared;
                 this.state.playerHp = Math.min(this.state.playerMaxHp, this.state.playerHp + 35);
                 this.state.phase = "victory";
                 cosmicAudio.setMusicMode("ambient");
@@ -752,16 +952,21 @@ export class BattleEngine {
         }
       } else if (bolt.mesh.position.distanceTo(shipPos) < 1.35) {
         hit = true;
-        this.state.playerHp = Math.max(0, this.state.playerHp - bolt.damage);
-        this.state.combo = 1;
-        this.spawnBurst(shipPos, "#fb7185", 8);
-        cosmicAudio.playPlayerDamage();
-        if (this.state.playerHp <= 0) {
-          this.state.phase = "gameover";
-          cosmicAudio.setMusicMode("ambient");
-          cosmicAudio.playGameOverSting();
-          this.onStateChange(this.getState());
-          return;
+        if (this.state.barrierActive) {
+          this.spawnBurst(shipPos, "#a78bfa", 6);
+          cosmicAudio.playHit(false);
+        } else {
+          this.state.playerHp = Math.max(0, this.state.playerHp - bolt.damage);
+          this.state.combo = 1;
+          this.spawnBurst(shipPos, "#fb7185", 8);
+          cosmicAudio.playPlayerDamage();
+          if (this.state.playerHp <= 0) {
+            this.state.phase = "gameover";
+            cosmicAudio.setMusicMode("ambient");
+            cosmicAudio.playGameOverSting();
+            this.onStateChange(this.getState());
+            return;
+          }
         }
       }
 
@@ -772,6 +977,41 @@ export class BattleEngine {
     }
 
     this.updateParticles(dt);
+
+    // Update Mystical Box item drops (pickup weapon upgrade or barrier shield)
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i];
+      it.life -= dt;
+      it.bobPhase += dt * 3.0;
+      it.mesh.rotation.y += dt * 2.2;
+      it.mesh.rotation.x += dt * 0.9;
+      it.mesh.position.y += Math.sin(it.bobPhase) * dt * 0.9;
+      if (it.mesh.position.distanceTo(shipPos) < 4.8) {
+        if (it.kind === "weapon") {
+          this.state.weaponLevel = Math.min(4, this.state.weaponLevel + 1);
+          this.spawnBurst(it.mesh.position, "#38bdf8", 14);
+          cosmicAudio.playUiSuccess();
+        } else if (this.state.barrierCooldown <= 0) {
+          this.state.barrierActive = true;
+          this.state.barrierTimeLeft = 8;
+          this.state.barrierCooldown = this.state.barrierMaxCooldown;
+          this.spawnBurst(it.mesh.position, "#a78bfa", 14);
+          cosmicAudio.playUiSuccess();
+        } else {
+          // Small hull repair if barrier is on cooldown
+          this.state.playerHp = Math.min(this.state.playerMaxHp, this.state.playerHp + 15);
+          this.spawnBurst(it.mesh.position, "#34d399", 10);
+          cosmicAudio.playUiSuccess();
+        }
+        this.group.remove(it.mesh);
+        this.items.splice(i, 1);
+        continue;
+      }
+      if (it.life <= 0) {
+        this.group.remove(it.mesh);
+        this.items.splice(i, 1);
+      }
+    }
 
     // Wave progression
     this.state.enemiesRemaining = this.enemies.length;
