@@ -16,8 +16,6 @@ import {
   GraduationCap,
   Crosshair,
   Skull,
-  FileText,
-  Image as ImageIcon,
 } from "lucide-react";
 import {
   PROFILE,
@@ -368,66 +366,6 @@ export function SectorModal({ lang, sectorId, onClose, onLaunchBattle }: SectorM
               </div>
 
               <CertGallery3D compact verifyLabel={t.modal.verifyAtAisec} />
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {AISEC_CERTIFICATES.map((cert) => (
-                  <div
-                    key={cert.id}
-                    className="surface-card rounded-2xl p-4 flex flex-col justify-between gap-3 hover:border-emerald-500/50 transition-colors"
-                  >
-                    <div className="space-y-2.5">
-                      <img
-                        src={cert.imageUrl}
-                        alt={cert.title}
-                        loading="lazy"
-                        className="w-full aspect-[4/3] object-cover rounded-xl border border-slate-900/10 dark:border-white/10 bg-white"
-                      />
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                          {cert.badgeLabel}
-                        </span>
-                        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                          {cert.trainingHours} hrs
-                        </span>
-                      </div>
-                      <h4 className="font-semibold text-sm sm:text-base">{cert.title}</h4>
-                      <p className="text-xs text-slate-600 dark:text-slate-300">
-                        Completed {cert.completedDate} · {cert.issuer}
-                      </p>
-                      <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 break-all">
-                        ID: {cert.uuid}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      <a
-                        href={cert.pdfUrl}
-                        download
-                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-emerald-600 dark:hover:text-emerald-300"
-                      >
-                        <FileText className="w-3.5 h-3.5" />
-                        PDF
-                      </a>
-                      <a
-                        href={cert.imageUrl}
-                        download
-                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-emerald-600 dark:hover:text-emerald-300"
-                      >
-                        <ImageIcon className="w-3.5 h-3.5" />
-                        Image
-                      </a>
-                      <a
-                        href={cert.verifyUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline ml-auto"
-                      >
-                        {t.modal.verifyAtAisec}
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    </div>
-                  </div>
-                ))}
-              </div>
 
               <div className="pt-1">
                 <h4 className="text-xs font-mono uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-2.5 flex items-center gap-1.5">
